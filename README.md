@@ -91,12 +91,35 @@ Flags: `--label` (repeatable, OR-ed), `--text` (extra search terms), `--days N` 
 updated in the last N days), `--limit N` (default 20), `--stale-days N` (default 21),
 `--free-only`, `--json`.
 
+### `dibs watch [flags] <scope>...`
+
+Keep polling and announce issues the moment they become **free**, so you see them in the
+first hour, before anyone claims them. It uses the same scopes and verdicts as `dibs find`,
+and remembers what it has already announced in a state file: an issue that stops being free
+is forgotten, and is announced again if it becomes free later. On the very first run the
+already-free issues are recorded silently as a baseline, unless `--all` is given. Use
+`--once` for cron: one poll, announce what's new since the last run, exit.
+
+```console
+$ dibs watch etcd-io --label "help wanted" --interval 10m --notify
+watching 1 scope(s) every 10m0s · state ~/.cache/dibs/watch-0123456789ab.json · Ctrl-C to stop
+2026-12-16 09:30  FREE  etcd-io/bbolt#42  db: Open accepts a file truncated below meta.Pgid
+  https://github.com/etcd-io/bbolt/issues/42
+```
+
+Each announcement starts with the issue's last activity time, like `find`'s ACTIVE column.
+
+Flags: the shared find flags (`--label`, `--text`, `--days`, `--stale-days`, `--free-only`),
+plus `--interval` (default 10m, minimum 1m), `--once`, `--all`, `--notify` (desktop
+notification per new issue), `--state PATH` (default: a per-query file under the user cache
+directory), and `--json` (one JSON object per new issue).
+
 All commands accept `--json` for scripting.
 
 ## Roadmap
 
 - **v0.1**: `health`, `check`
-- **v0.2**: `find` (done — free issues across repos), `watch` (be first on new issues), `who` (who to ask about a file)
+- **v0.2**: `find` (done — free issues across repos), `watch` (done — be first on new issues), `who` (who to ask about a file)
 - **v0.3**: `rules` (DCO/CLA/Prow detection), `mine` (your open PRs and who's waiting on whom), `flaky` (hunt flaky Go tests)
 - **Later**: TUI, local cache, CV export, project recommendations
 

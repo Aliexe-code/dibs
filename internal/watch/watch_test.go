@@ -1,0 +1,740 @@
+// SPDX-License-Identifier: Apache-2.0
+
+package watch
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"net/http"
+	"net/http/httptest"
+	"os"
+	"path/filepath"
+	"strconv"
+	"strings"
+	"sync"
+	"testing"
+	"time"
+
+	"github.com/Aliexe-code/dibs/internal/check"
+	"github.com/Aliexe-code/dibs/internal/find"
+	"github.com/Aliexe-code/dibs/internal/github"
+)
+
+func findQuery() find.Query { return find.Query{Scopes: []string{"o/r"}} }
+
+var testNow = time.Date(2026, 12, 17, 12, 0, 0, 0, time.UTC)
+
+func daysAgo(d int) time.Time { return testNow.AddDate(0, 0, -d) }
+
+func user(login string) github.User { return github.User{Login: login, Type: "User"} }
+
+func issue(repo string, number int, title string, created time.Time) github.Issue {
+	return github.Issue{
+		Number:    number,
+		Title:     title,
+		State:     "open",
+		HTMLURL:   "https://github.com/" + repo + "/issues/" + strconv.Itoa(number),
+		User:      user("reporter"),
+		CreatedAt: created,
+		UpdatedAt: created,
+	}
+}
+
+func openPREvent(repo string, number int, author string, updated time.Time) github.TimelineEvent {
+	pr := &github.Issue{
+		Number:    number,
+		Title:     "Fix it",
+		State:     "open",
+		HTMLURL:   "https://github.com/" + repo + "/pull/" + strconv.Itoa(number),
+		User:      user(author),
+		CreatedAt: updated,
+		UpdatedAt: updated,
+		PullRequest: &struct {
+			MergedAt *time.Time `json:"merged_at"`
+		}{},
+	}
+	ev := github.TimelineEvent{Event: "cross-referenced"}
+	ev.Source = &struct {
+		Issue *github.Issue `json:"issue"`
+	}{Issue: pr}
+	return ev
+}
+
+// fakeGitHub is a mutable httptest fake GitHub API. Tests change its data
+// between polls (usually from the injected Sleep).
+type fakeGitHub struct {
+	mu           sync.Mutex
+	items        []github.Issue
+	searchStatus int                               // non-zero: HTTP status for search
+	timelines    map[string][]github.TimelineEvent // key "owner/repo#n"
+	comments     map[string][]github.Comment       // key "owner/repo#n"
+	queries      []string
+}
+
+func (f *fakeGitHub) client(t *testing.T) *github.Client {
+	t.Helper()
+	srv := httptest.NewServer(http.HandlerFunc(f.handle))
+	t.Cleanup(srv.Close)
+	c := github.New("")
+	c.BaseURL = srv.URL
+	c.MaxRetries = 0
+	return c
+}
+
+func (f *fakeGitHub) setItems(items []github.Issue) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.items = append([]github.Issue(nil), items...)
+}
+
+func (f *fakeGitHub) setSearchStatus(status int) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.searchStatus = status
+}
+
+func (f *fakeGitHub) setTimeline(key string, events []github.TimelineEvent) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if f.timelines == nil {
+		f.timelines = map[string][]github.TimelineEvent{}
+	}
+	if events == nil {
+		delete(f.timelines, key)
+	} else {
+		f.timelines[key] = events
+	}
+}
+
+func (f *fakeGitHub) handle(w http.ResponseWriter, r *http.Request) {
+	switch {
+	case r.URL.Path == "/search/issues":
+		f.mu.Lock()
+		f.queries = append(f.queries, r.URL.Query().Get("q"))
+		status := f.searchStatus
+		items := append([]github.Issue(nil), f.items...)
+		f.mu.Unlock()
+		if status != 0 {
+			http.Error(w, `{"message":"Validation Failed"}`, status)
+			return
+		}
+		writeJSON(w, github.SearchResult{TotalCount: len(items), Items: items})
+	case strings.HasPrefix(r.URL.Path, "/repos/") && strings.HasSuffix(r.URL.Path, "/timeline"):
+		key := repoNumberKey(r.URL.Path, "/timeline")
+		f.mu.Lock()
+		events := f.timelines[key]
+		f.mu.Unlock()
+		if events == nil {
+			events = []github.TimelineEvent{}
+		}
+		writeJSON(w, events)
+	case strings.HasPrefix(r.URL.Path, "/repos/") && strings.HasSuffix(r.URL.Path, "/comments"):
+		key := repoNumberKey(r.URL.Path, "/comments")
+		f.mu.Lock()
+		comments := f.comments[key]
+		f.mu.Unlock()
+		if comments == nil {
+			comments = []github.Comment{}
+		}
+		writeJSON(w, comments)
+	default:
+		http.NotFound(w, r)
+	}
+}
+
+func repoNumberKey(path, suffix string) string {
+	trimmed := strings.TrimSuffix(strings.TrimPrefix(path, "/repos/"), suffix)
+	parts := strings.Split(trimmed, "/") // o, r, issues, 12
+	if len(parts) != 4 {
+		return trimmed
+	}
+	return parts[0] + "/" + parts[1] + "#" + parts[3]
+}
+
+func writeJSON(w http.ResponseWriter, v any) {
+	w.Header().Set("Content-Type", "application/json")
+	_ = json.NewEncoder(w).Encode(v)
+}
+
+type stateFile struct {
+	Version int               `json:"version"`
+	Seen    map[string]string `json:"seen"`
+}
+
+func readState(t *testing.T, path string) stateFile {
+	t.Helper()
+	data, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatalf("read state %s: %v", path, err)
+	}
+	var s stateFile
+	if err := json.Unmarshal(data, &s); err != nil {
+		t.Fatalf("decode state %s: %v\n%s", path, err, data)
+	}
+	return s
+}
+
+func fixedNow() time.Time { return testNow }
+
+// Slice 1: first run with no state file records a baseline and emits nothing.
+func TestRunFirstRunBaseline(t *testing.T) {
+	fake := &fakeGitHub{items: []github.Issue{
+		issue("o/r", 1, "First bug", daysAgo(5)),
+		issue("o/r", 2, "Second bug", daysAgo(5)),
+	}}
+	c := fake.client(t)
+	statePath := filepath.Join(t.TempDir(), "state.json")
+
+	var emitted []check.Report
+	err := Run(context.Background(), c, findQuery(), Options{
+		Polls:     1,
+		StatePath: statePath,
+		Now:       fixedNow,
+	}, func(rep check.Report) { emitted = append(emitted, rep) })
+	if err != nil {
+		t.Fatalf("Run: %v", err)
+	}
+	if len(emitted) != 0 {
+		t.Fatalf("emitted = %+v, want none on first run", emitted)
+	}
+	s := readState(t, statePath)
+	if s.Version != 1 {
+		t.Errorf("version = %d, want 1", s.Version)
+	}
+	wantSeen := map[string]string{
+		"https://github.com/o/r/issues/1": "2026-12-17T12:00:00Z",
+		"https://github.com/o/r/issues/2": "2026-12-17T12:00:00Z",
+	}
+	if len(s.Seen) != len(wantSeen) {
+		t.Fatalf("seen = %v, want %v", s.Seen, wantSeen)
+	}
+	for url, want := range wantSeen {
+		if s.Seen[url] != want {
+			t.Errorf("seen[%q] = %q, want %q", url, s.Seen[url], want)
+		}
+	}
+}
+
+// Slice 2: AnnounceExisting emits on the first run, in find's order.
+func TestRunFirstRunAnnounceExisting(t *testing.T) {
+	fake := &fakeGitHub{items: []github.Issue{
+		issue("o/r", 1, "Older bug", daysAgo(10)),
+		issue("o/r", 2, "Newer bug", daysAgo(1)),
+	}}
+	c := fake.client(t)
+	statePath := filepath.Join(t.TempDir(), "state.json")
+
+	var emitted []check.Report
+	err := Run(context.Background(), c, findQuery(), Options{
+		Polls:            1,
+		StatePath:        statePath,
+		AnnounceExisting: true,
+		Now:              fixedNow,
+	}, func(rep check.Report) { emitted = append(emitted, rep) })
+	if err != nil {
+		t.Fatalf("Run: %v", err)
+	}
+	if len(emitted) != 2 || emitted[0].Number != 2 || emitted[1].Number != 1 {
+		t.Fatalf("emitted = %+v, want [#2 #1] in find order (newest first)", emitted)
+	}
+	s := readState(t, statePath)
+	if len(s.Seen) != 2 {
+		t.Fatalf("seen = %v, want 2 entries", s.Seen)
+	}
+}
+
+// Slice 3: a second poll emits only what is new; Sleep is called once with Interval.
+func TestRunSecondPollEmitsOnlyNew(t *testing.T) {
+	fake := &fakeGitHub{items: []github.Issue{
+		issue("o/r", 1, "First bug", daysAgo(5)),
+		issue("o/r", 2, "Second bug", daysAgo(5)),
+	}}
+	c := fake.client(t)
+	statePath := filepath.Join(t.TempDir(), "state.json")
+
+	var sleeps []time.Duration
+	sleep := func(_ context.Context, d time.Duration) error {
+		sleeps = append(sleeps, d)
+		fake.setItems([]github.Issue{
+			issue("o/r", 1, "First bug", daysAgo(5)),
+			issue("o/r", 2, "Second bug", daysAgo(5)),
+			issue("o/r", 3, "Brand new bug", daysAgo(5)),
+		})
+		return nil
+	}
+
+	var emitted []check.Report
+	err := Run(context.Background(), c, findQuery(), Options{
+		Interval:  5 * time.Minute,
+		Polls:     2,
+		StatePath: statePath,
+		Now:       fixedNow,
+		Sleep:     sleep,
+	}, func(rep check.Report) { emitted = append(emitted, rep) })
+	if err != nil {
+		t.Fatalf("Run: %v", err)
+	}
+	if len(emitted) != 1 || emitted[0].Number != 3 {
+		t.Fatalf("emitted = %+v, want only #3", emitted)
+	}
+	if len(sleeps) != 1 || sleeps[0] != 5*time.Minute {
+		t.Fatalf("sleeps = %v, want [5m0s]", sleeps)
+	}
+	s := readState(t, statePath)
+	if len(s.Seen) != 3 {
+		t.Fatalf("seen = %v, want 3 entries", s.Seen)
+	}
+}
+
+func TestRunZeroIntervalDefaultsToTenMinutes(t *testing.T) {
+	fake := &fakeGitHub{items: []github.Issue{issue("o/r", 1, "First bug", daysAgo(5))}}
+	c := fake.client(t)
+
+	var sleeps []time.Duration
+	sleep := func(_ context.Context, d time.Duration) error {
+		sleeps = append(sleeps, d)
+		return nil
+	}
+	err := Run(context.Background(), c, findQuery(), Options{
+		Polls: 2,
+		Now:   fixedNow,
+		Sleep: sleep,
+	}, func(check.Report) {})
+	if err != nil {
+		t.Fatalf("Run: %v", err)
+	}
+	if len(sleeps) != 1 || sleeps[0] != 10*time.Minute {
+		t.Fatalf("sleeps = %v, want [10m0s] for Interval 0", sleeps)
+	}
+}
+
+// Slice 4: state saved by one Run is loaded by the next.
+func TestRunPersistedStateAcrossRuns(t *testing.T) {
+	fake := &fakeGitHub{items: []github.Issue{
+		issue("o/r", 1, "First bug", daysAgo(5)),
+		issue("o/r", 2, "Second bug", daysAgo(5)),
+	}}
+	c := fake.client(t)
+	statePath := filepath.Join(t.TempDir(), "state.json")
+	opts := Options{Polls: 1, StatePath: statePath, Now: fixedNow}
+
+	var emitted1 []check.Report
+	if err := Run(context.Background(), c, findQuery(), opts, func(rep check.Report) { emitted1 = append(emitted1, rep) }); err != nil {
+		t.Fatalf("Run 1: %v", err)
+	}
+	if len(emitted1) != 0 {
+		t.Fatalf("run 1 emitted = %+v, want none", emitted1)
+	}
+
+	fake.setItems([]github.Issue{
+		issue("o/r", 1, "First bug", daysAgo(5)),
+		issue("o/r", 2, "Second bug", daysAgo(5)),
+		issue("o/r", 3, "Brand new bug", daysAgo(5)),
+	})
+	var emitted2 []check.Report
+	if err := Run(context.Background(), c, findQuery(), opts, func(rep check.Report) { emitted2 = append(emitted2, rep) }); err != nil {
+		t.Fatalf("Run 2: %v", err)
+	}
+	if len(emitted2) != 1 || emitted2[0].Number != 3 {
+		t.Fatalf("run 2 emitted = %+v, want only #3", emitted2)
+	}
+}
+
+// Slice 5: an issue that stops being free leaves the seen set and is
+// announced again if it becomes free; other first-seen times are preserved.
+func TestRunReannouncesReturningIssue(t *testing.T) {
+	fake := &fakeGitHub{items: []github.Issue{
+		issue("o/r", 1, "Stays free", daysAgo(5)),
+		issue("o/r", 2, "Comes and goes", daysAgo(5)),
+	}}
+	c := fake.client(t)
+	statePath := filepath.Join(t.TempDir(), "state.json")
+
+	now := testNow
+	poll := 0
+	sleep := func(_ context.Context, _ time.Duration) error {
+		poll++
+		now = now.Add(time.Hour)
+		if poll == 1 {
+			// Poll 2: #2 has an open PR, so it is no longer free.
+			fake.setTimeline("o/r#2", []github.TimelineEvent{openPREvent("o/r", 99, "pr-author", daysAgo(1))})
+		} else if poll == 2 {
+			// Poll 3: the PR is gone and #2 is free again.
+			fake.setTimeline("o/r#2", nil)
+		}
+		return nil
+	}
+
+	var emitted []check.Report
+	err := Run(context.Background(), c, findQuery(), Options{
+		Polls:     3,
+		StatePath: statePath,
+		Now:       func() time.Time { return now },
+		Sleep:     sleep,
+	}, func(rep check.Report) { emitted = append(emitted, rep) })
+	if err != nil {
+		t.Fatalf("Run: %v", err)
+	}
+	if len(emitted) != 1 || emitted[0].Number != 2 {
+		t.Fatalf("emitted = %+v, want only #2 re-announced on poll 3", emitted)
+	}
+	s := readState(t, statePath)
+	wantSeen := map[string]string{
+		"https://github.com/o/r/issues/1": "2026-12-17T12:00:00Z",
+		"https://github.com/o/r/issues/2": "2026-12-17T14:00:00Z",
+	}
+	if len(s.Seen) != len(wantSeen) {
+		t.Fatalf("seen = %v, want %v", s.Seen, wantSeen)
+	}
+	for url, want := range wantSeen {
+		if s.Seen[url] != want {
+			t.Errorf("seen[%q] = %q, want %q", url, s.Seen[url], want)
+		}
+	}
+}
+
+// Slice 6: find.Run is called with Limit 100 even if q.Limit is smaller.
+func TestRunForcesLimit100(t *testing.T) {
+	var items []github.Issue
+	for n := 1; n <= 7; n++ {
+		items = append(items, issue("o/r", n, "Free bug", daysAgo(5)))
+	}
+	fake := &fakeGitHub{items: items}
+	c := fake.client(t)
+
+	var emitted []check.Report
+	err := Run(context.Background(), c, find.Query{Scopes: []string{"o/r"}, Limit: 5}, Options{
+		Polls:            1,
+		AnnounceExisting: true,
+		Now:              fixedNow,
+	}, func(rep check.Report) { emitted = append(emitted, rep) })
+	if err != nil {
+		t.Fatalf("Run: %v", err)
+	}
+	if len(emitted) != 7 {
+		t.Fatalf("emitted = %d issues, want 7 (Limit forced to 100, not q.Limit 5)", len(emitted))
+	}
+}
+
+// Slice 7: a poll error goes to OnError, the state is kept and the loop continues.
+func TestRunPollErrorWithOnErrorKeepsState(t *testing.T) {
+	fake := &fakeGitHub{items: []github.Issue{issue("o/r", 1, "First bug", daysAgo(5))}}
+	c := fake.client(t)
+	statePath := filepath.Join(t.TempDir(), "state.json")
+
+	sleepCalls := 0
+	var stateAfterError stateFile
+	sleep := func(_ context.Context, _ time.Duration) error {
+		sleepCalls++
+		switch sleepCalls {
+		case 1: // after poll 1 (baseline): make poll 2 fail
+			fake.setSearchStatus(http.StatusUnprocessableEntity)
+		case 2: // after the failed poll 2: state must be unchanged; poll 3 succeeds with a new issue
+			stateAfterError = readState(t, statePath)
+			fake.setSearchStatus(0)
+			fake.setItems([]github.Issue{
+				issue("o/r", 1, "First bug", daysAgo(5)),
+				issue("o/r", 2, "Second bug", daysAgo(5)),
+			})
+		}
+		return nil
+	}
+
+	var errs []error
+	var emitted []check.Report
+	err := Run(context.Background(), c, findQuery(), Options{
+		Polls:     3,
+		StatePath: statePath,
+		Now:       fixedNow,
+		Sleep:     sleep,
+		OnError:   func(err error) { errs = append(errs, err) },
+	}, func(rep check.Report) { emitted = append(emitted, rep) })
+	if err != nil {
+		t.Fatalf("Run: %v", err)
+	}
+	if len(errs) != 1 || !strings.Contains(errs[0].Error(), "o/r") {
+		t.Fatalf("OnError errs = %v, want one error mentioning o/r", errs)
+	}
+	if len(stateAfterError.Seen) != 1 || stateAfterError.Seen["https://github.com/o/r/issues/1"] != "2026-12-17T12:00:00Z" {
+		t.Fatalf("state after failed poll = %v, want only #1 at 2026-12-17T12:00:00Z", stateAfterError.Seen)
+	}
+	if len(emitted) != 1 || emitted[0].Number != 2 {
+		t.Fatalf("emitted = %+v, want only #2 on poll 3", emitted)
+	}
+}
+
+func TestRunPollErrorWithoutOnErrorReturns(t *testing.T) {
+	fake := &fakeGitHub{searchStatus: http.StatusUnprocessableEntity}
+	c := fake.client(t)
+	statePath := filepath.Join(t.TempDir(), "state.json")
+
+	var emitted []check.Report
+	err := Run(context.Background(), c, findQuery(), Options{
+		Polls:     1,
+		StatePath: statePath,
+		Now:       fixedNow,
+	}, func(rep check.Report) { emitted = append(emitted, rep) })
+	if err == nil {
+		t.Fatal("Run: want error, got nil")
+	}
+	if !strings.Contains(err.Error(), "o/r") {
+		t.Errorf("error = %q, want it to mention o/r", err.Error())
+	}
+	if len(emitted) != 0 {
+		t.Fatalf("emitted = %+v, want none", emitted)
+	}
+	if _, statErr := os.Stat(statePath); !os.IsNotExist(statErr) {
+		t.Fatalf("state file stat err = %v, want not-exist (no successful poll)", statErr)
+	}
+}
+
+// Slice 8: a corrupt state file is an error.
+func TestRunCorruptStateIsError(t *testing.T) {
+	for _, content := range []string{"not json", `{"version":2,"seen":{}}`} {
+		fake := &fakeGitHub{items: []github.Issue{issue("o/r", 1, "First bug", daysAgo(5))}}
+		c := fake.client(t)
+		statePath := filepath.Join(t.TempDir(), "state.json")
+		if err := os.WriteFile(statePath, []byte(content), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		err := Run(context.Background(), c, findQuery(), Options{
+			Polls:     1,
+			StatePath: statePath,
+			Now:       fixedNow,
+		}, func(check.Report) {})
+		if err == nil {
+			t.Fatalf("Run with state %q: want error, got nil", content)
+		}
+	}
+}
+
+func TestRunCreatesMissingStateDirs(t *testing.T) {
+	fake := &fakeGitHub{items: []github.Issue{issue("o/r", 1, "First bug", daysAgo(5))}}
+	c := fake.client(t)
+	statePath := filepath.Join(t.TempDir(), "a", "b", "state.json")
+
+	err := Run(context.Background(), c, findQuery(), Options{
+		Polls:     1,
+		StatePath: statePath,
+		Now:       fixedNow,
+	}, func(check.Report) {})
+	if err != nil {
+		t.Fatalf("Run: %v", err)
+	}
+	s := readState(t, statePath)
+	if s.Version != 1 || len(s.Seen) != 1 || s.Seen["https://github.com/o/r/issues/1"] != "2026-12-17T12:00:00Z" {
+		t.Fatalf("state = %+v, want version 1 with #1 at testNow", s)
+	}
+}
+
+// Slice 9: ctx cancelled while sleeping is a clean stop.
+func TestRunContextCancelledWhileSleeping(t *testing.T) {
+	fake := &fakeGitHub{items: []github.Issue{issue("o/r", 1, "First bug", daysAgo(5))}}
+	c := fake.client(t)
+
+	ctx, cancel := context.WithCancel(context.Background())
+	sleeps := 0
+	sleep := func(ctx context.Context, _ time.Duration) error {
+		sleeps++
+		cancel()
+		return ctx.Err()
+	}
+	err := Run(ctx, c, findQuery(), Options{
+		Polls: 0, // until cancelled
+		Now:   fixedNow,
+		Sleep: sleep,
+	}, func(check.Report) {})
+	if err != nil {
+		t.Fatalf("Run: %v, want nil on ctx cancel during sleep", err)
+	}
+	if sleeps != 1 {
+		t.Fatalf("sleeps = %d, want 1", sleeps)
+	}
+}
+
+func TestRunExistingStateFileIsNotFirstRun(t *testing.T) {
+	fake := &fakeGitHub{items: []github.Issue{
+		issue("o/r", 1, "First bug", daysAgo(5)),
+		issue("o/r", 2, "Second bug", daysAgo(5)),
+	}}
+	c := fake.client(t)
+	statePath := filepath.Join(t.TempDir(), "state.json")
+	if err := os.WriteFile(statePath, []byte(`{"version":1}`), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	var emitted []check.Report
+	err := Run(context.Background(), c, findQuery(), Options{
+		Polls:     1,
+		StatePath: statePath,
+		Now:       fixedNow,
+	}, func(rep check.Report) { emitted = append(emitted, rep) })
+	if err != nil {
+		t.Fatalf("Run: %v", err)
+	}
+	if len(emitted) != 2 {
+		t.Fatalf("emitted = %+v, want both (state file exists, so not a first run)", emitted)
+	}
+}
+
+func TestRunLoadStateDirectoryIsError(t *testing.T) {
+	fake := &fakeGitHub{}
+	c := fake.client(t)
+	err := Run(context.Background(), c, findQuery(), Options{
+		Polls:     1,
+		StatePath: t.TempDir(), // a directory, not a file
+		Now:       fixedNow,
+	}, func(check.Report) {})
+	if err == nil {
+		t.Fatal("Run: want error for unreadable state path, got nil")
+	}
+}
+
+func TestRunSleepErrorReturned(t *testing.T) {
+	fake := &fakeGitHub{items: []github.Issue{issue("o/r", 1, "First bug", daysAgo(5))}}
+	c := fake.client(t)
+	boom := errors.New("boom")
+	err := Run(context.Background(), c, findQuery(), Options{
+		Polls: 2,
+		Now:   fixedNow,
+		Sleep: func(context.Context, time.Duration) error { return boom },
+	}, func(check.Report) {})
+	if !errors.Is(err, boom) {
+		t.Fatalf("Run err = %v, want boom", err)
+	}
+}
+
+func TestRunSaveErrorAlwaysReturned(t *testing.T) {
+	fake := &fakeGitHub{items: []github.Issue{issue("o/r", 1, "First bug", daysAgo(5))}}
+	c := fake.client(t)
+	dir := t.TempDir()
+	statePath := filepath.Join(dir, "state.json")
+	// Replace the state dir with a regular file between load and save, so
+	// saving fails when it tries to create the parent directory.
+	emit := func(check.Report) {
+		_ = os.RemoveAll(dir)
+		_ = os.WriteFile(dir, []byte("x"), 0o644)
+	}
+	var pollErrs []error
+	err := Run(context.Background(), c, findQuery(), Options{
+		Polls:            1,
+		StatePath:        statePath,
+		AnnounceExisting: true,
+		Now:              fixedNow,
+		OnError:          func(err error) { pollErrs = append(pollErrs, err) },
+	}, emit)
+	if err == nil {
+		t.Fatal("Run: want save error, got nil")
+	}
+	if !strings.Contains(err.Error(), "watch: save state") {
+		t.Fatalf("err = %q, want it to mention save state", err.Error())
+	}
+	if len(pollErrs) != 0 {
+		t.Fatalf("OnError called with %v, want save errors not routed to OnError", pollErrs)
+	}
+}
+
+func TestRunSaveTempErrorReturned(t *testing.T) {
+	if os.Geteuid() == 0 {
+		t.Skip("root ignores directory write permissions")
+	}
+	fake := &fakeGitHub{items: []github.Issue{issue("o/r", 1, "First bug", daysAgo(5))}}
+	c := fake.client(t)
+	dir := filepath.Join(t.TempDir(), "ro")
+	if err := os.Mkdir(dir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chmod(dir, 0o500); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.Chmod(dir, 0o700) })
+	err := Run(context.Background(), c, findQuery(), Options{
+		Polls:     1,
+		StatePath: filepath.Join(dir, "state.json"),
+		Now:       fixedNow,
+	}, func(check.Report) {})
+	if err == nil {
+		t.Fatal("Run: want save error for read-only state dir, got nil")
+	}
+	if !strings.Contains(err.Error(), "watch: save state") {
+		t.Fatalf("err = %q, want it to mention save state", err.Error())
+	}
+}
+
+func TestRunSaveRenameErrorReturned(t *testing.T) {
+	fake := &fakeGitHub{items: []github.Issue{issue("o/r", 1, "First bug", daysAgo(5))}}
+	c := fake.client(t)
+	statePath := filepath.Join(t.TempDir(), "state.json")
+	// Simulate a race: the target path becomes a directory between load and save.
+	emit := func(check.Report) { _ = os.Mkdir(statePath, 0o755) }
+	err := Run(context.Background(), c, findQuery(), Options{
+		Polls:            1,
+		StatePath:        statePath,
+		AnnounceExisting: true,
+		Now:              fixedNow,
+	}, emit)
+	if err == nil {
+		t.Fatal("Run: want rename error, got nil")
+	}
+	if !strings.Contains(err.Error(), "watch: save state") {
+		t.Fatalf("err = %q, want it to mention save state", err.Error())
+	}
+}
+
+func TestRunNilNowAndNilEmit(t *testing.T) {
+	fake := &fakeGitHub{items: []github.Issue{issue("o/r", 1, "First bug", daysAgo(5))}}
+	c := fake.client(t)
+	statePath := filepath.Join(t.TempDir(), "state.json")
+	err := Run(context.Background(), c, findQuery(), Options{
+		Polls:            1,
+		StatePath:        statePath,
+		AnnounceExisting: true,
+	}, nil)
+	if err != nil {
+		t.Fatalf("Run: %v", err)
+	}
+	s := readState(t, statePath)
+	if len(s.Seen) != 1 || s.Seen["https://github.com/o/r/issues/1"] == "" {
+		t.Fatalf("state = %+v, want #1 recorded with a real timestamp", s)
+	}
+}
+
+func TestRunDefaultSleepStopsOnCancel(t *testing.T) {
+	fake := &fakeGitHub{items: []github.Issue{issue("o/r", 1, "First bug", daysAgo(5))}}
+	c := fake.client(t)
+	ctx, cancel := context.WithCancel(context.Background())
+	// Sleep is nil (real ctx-aware sleep); emit cancels ctx so the default
+	// sleep returns immediately instead of waiting out the interval.
+	err := Run(ctx, c, findQuery(), Options{
+		Polls:            0,
+		AnnounceExisting: true,
+		Now:              fixedNow,
+	}, func(check.Report) { cancel() })
+	if err != nil {
+		t.Fatalf("Run: %v, want nil on cancel during default sleep", err)
+	}
+}
+
+func TestRunContextCancelledDuringPoll(t *testing.T) {
+	ctx, cancel := context.WithCancel(context.Background())
+	fake := &fakeGitHub{}
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		cancel() // Ctrl-C arrives while the search request is in flight
+		fake.handle(w, r)
+	}))
+	t.Cleanup(srv.Close)
+	c := github.New("")
+	c.BaseURL = srv.URL
+
+	onErrorCalls := 0
+	err := Run(ctx, c, findQuery(), Options{
+		Now:     fixedNow,
+		OnError: func(error) { onErrorCalls++ },
+	}, nil)
+	if err != nil {
+		t.Fatalf("Run = %v, want nil (clean stop)", err)
+	}
+	if onErrorCalls != 0 {
+		t.Fatalf("OnError called %d times, want 0: cancellation is not a poll failure", onErrorCalls)
+	}
+}

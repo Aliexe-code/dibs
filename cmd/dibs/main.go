@@ -28,6 +28,7 @@ Commands:
   health <owner/repo>...   How welcoming is this project to outside contributors?
   check  <issue>           Is this issue free to work on?
   find   <scope>...        Find issues that are actually free across repos and orgs.
+  watch  <scope>...        Announce issues the moment they become free.
   version                  Print the version
 
 Run "dibs <command> -h" for command flags.
@@ -64,6 +65,8 @@ func run(ctx context.Context, args []string, stdout, stderr io.Writer) error {
 		return runCheck(ctx, rest, stdout, stderr)
 	case "find":
 		return runFind(ctx, rest, stdout, stderr)
+	case "watch":
+		return runWatch(ctx, rest, stdout, stderr)
 	case "version", "--version", "-v":
 		fmt.Fprintln(stdout, "dibs", buildVersion())
 		return nil

@@ -52,16 +52,37 @@ func (l *labelFlags) Set(v string) error {
 	return nil
 }
 
-func runFind(ctx context.Context, args []string, stdout, stderr io.Writer) error {
-	fs := flag.NewFlagSet("find", flag.ContinueOnError)
-	fs.SetOutput(stderr)
+// addQueryFlags registers the flags shared by find and watch (--label,
+// --text, --days, --stale-days, --free-only) and returns a builder that
+// turns the parsed values and the positional scopes into a find.Query.
+// Callers set any extra fields (e.g. find's Limit) themselves.
+func addQueryFlags(fs *flag.FlagSet) func(scopes []string) find.Query {
 	var labels labelFlags
 	fs.Var(&labels, "label", "label to require (repeatable, OR-ed)")
 	text := fs.String("text", "", "extra search terms, appended verbatim")
 	days := fs.Int("days", 0, "only issues updated in the last N days (0 = no limit)")
-	limit := fs.Int("limit", 20, "max candidates returned")
 	staleDays := fs.Int("stale-days", 21, "days of silence after which a claim counts as stale")
 	freeOnly := fs.Bool("free-only", false, "only show FREE issues (hide STALE-CLAIM)")
+	return func(scopes []string) find.Query {
+		q := find.Query{
+			Scopes:     scopes,
+			Labels:     []string(labels),
+			Text:       *text,
+			Days:       *days,
+			StaleAfter: time.Duration(*staleDays) * 24 * time.Hour,
+		}
+		if *freeOnly {
+			q.Want = []check.Verdict{check.Free}
+		}
+		return q
+	}
+}
+
+func runFind(ctx context.Context, args []string, stdout, stderr io.Writer) error {
+	fs := flag.NewFlagSet("find", flag.ContinueOnError)
+	fs.SetOutput(stderr)
+	buildQuery := addQueryFlags(fs)
+	limit := fs.Int("limit", 20, "max candidates returned")
 	asJSON := fs.Bool("json", false, "print JSON instead of a table")
 	fs.Usage = func() { fmt.Fprint(stderr, findHelp); fs.PrintDefaults() }
 
@@ -69,21 +90,11 @@ func runFind(ctx context.Context, args []string, stdout, stderr io.Writer) error
 	if err != nil {
 		return err
 	}
-	if len(scopes) == 0 || *staleDays <= 0 {
+	q := buildQuery(scopes)
+	q.Limit = *limit
+	if len(scopes) == 0 || q.StaleAfter <= 0 {
 		fs.Usage()
 		return errUsage
-	}
-
-	q := find.Query{
-		Scopes:     scopes,
-		Labels:     []string(labels),
-		Text:       *text,
-		Days:       *days,
-		Limit:      *limit,
-		StaleAfter: time.Duration(*staleDays) * 24 * time.Hour,
-	}
-	if *freeOnly {
-		q.Want = []check.Verdict{check.Free}
 	}
 
 	client := findNewClient()
