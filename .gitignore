@@ -1,0 +1,6 @@
+/dibs
+/dist/
+*.test
+*.out
+coverage.*
+PROGRESS.md
