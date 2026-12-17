@@ -1,0 +1,103 @@
+{"Time":"2026-12-17T10:00:00.000000000Z","Action":"start","Package":"ex/a"}
+go: downloading example.com/dep v1.2.3
+{"Time":"2026-12-17T10:00:00.000000000Z","Action":"run","Package":"ex/a","Test":"TestWatch"}
+{"Time":"2026-12-17T10:00:00.000000000Z","Action":"output","Package":"ex/a","Test":"TestWatch","Output":"=== RUN   TestWatch\n"}
+{"Time":"2026-12-17T10:00:00.000000000Z","Action":"output","Package":"ex/a","Test":"TestWatch","Output":"--- PASS: TestWatch (0.01s)\n"}
+{"Time":"2026-12-17T10:00:00.000000000Z","Action":"pass","Package":"ex/a","Test":"TestWatch","Elapsed":0.01}
+{"Time":"2026-12-17T10:00:00.000000000Z","Action":"run","Package":"ex/a","Test":"TestSteady"}
+{"Time":"2026-12-17T10:00:00.000000000Z","Action":"output","Package":"ex/a","Test":"TestSteady","Output":"=== RUN   TestSteady\n"}
+{"Time":"2026-12-17T10:00:00.000000000Z","Action":"output","Package":"ex/a","Test":"TestSteady","Output":"--- PASS: TestSteady (0.00s)\n"}
+{"Time":"2026-12-17T10:00:00.000000000Z","Action":"pass","Package":"ex/a","Test":"TestSteady","Elapsed":0.01}
+{"Time":"2026-12-17T10:00:00.000000000Z","Action":"run","Package":"ex/a","Test":"TestSub"}
+{"Time":"2026-12-17T10:00:00.000000000Z","Action":"output","Package":"ex/a","Test":"TestSub","Output":"=== RUN   TestSub\n"}
+{"Time":"2026-12-17T10:00:00.000000000Z","Action":"run","Package":"ex/a","Test":"TestSub/ok"}
+{"Time":"2026-12-17T10:00:00.000000000Z","Action":"output","Package":"ex/a","Test":"TestSub/ok","Output":"=== RUN   TestSub/ok\n"}
+{"Time":"2026-12-17T10:00:00.000000000Z","Action":"output","Package":"ex/a","Test":"TestSub/ok","Output":"--- PASS: TestSub/ok (0.00s)\n"}
+{"Time":"2026-12-17T10:00:00.000000000Z","Action":"pass","Package":"ex/a","Test":"TestSub/ok","Elapsed":0.01}
+{"Time":"2026-12-17T10:00:00.000000000Z","Action":"run","Package":"ex/a","Test":"TestSub/bad"}
+{"Time":"2026-12-17T10:00:00.000000000Z","Action":"output","Package":"ex/a","Test":"TestSub/bad","Output":"=== RUN   TestSub/bad\n"}
+{"Time":"2026-12-17T10:00:00.000000000Z","Action":"output","Package":"ex/a","Test":"TestSub/bad","Output":"    sub_test.go:31: got 3, want 4\n"}
+{"Time":"2026-12-17T10:00:00.000000000Z","Action":"output","Package":"ex/a","Test":"TestSub/bad","Output":"--- FAIL: TestSub/bad (0.00s)\n"}
+{"Time":"2026-12-17T10:00:00.000000000Z","Action":"fail","Package":"ex/a","Test":"TestSub/bad","Elapsed":0.01}
+{"Time":"2026-12-17T10:00:00.000000000Z","Action":"output","Package":"ex/a","Test":"TestSub","Output":"--- FAIL: TestSub (0.00s)\n"}
+{"Time":"2026-12-17T10:00:00.000000000Z","Action":"fail","Package":"ex/a","Test":"TestSub","Elapsed":0.01}
+{"Time":"2026-12-17T10:00:00.000000000Z","Action":"run","Package":"ex/a","Test":"TestBroken"}
+{"Time":"2026-12-17T10:00:00.000000000Z","Action":"output","Package":"ex/a","Test":"TestBroken","Output":"=== RUN   TestBroken\n"}
+{"Time":"2026-12-17T10:00:00.000000000Z","Action":"output","Package":"ex/a","Test":"TestBroken","Output":"    broken_test.go:9: always fails\n"}
+{"Time":"2026-12-17T10:00:00.000000000Z","Action":"output","Package":"ex/a","Test":"TestBroken","Output":"--- FAIL: TestBroken (0.00s)\n"}
+{"Time":"2026-12-17T10:00:00.000000000Z","Action":"fail","Package":"ex/a","Test":"TestBroken","Elapsed":0.01}
+{"Time":"2026-12-17T10:00:00.000000000Z","Action":"run","Package":"ex/a","Test":"TestSkip"}
+{"Time":"2026-12-17T10:00:00.000000000Z","Action":"output","Package":"ex/a","Test":"TestSkip","Output":"=== RUN   TestSkip\n"}
+{"Time":"2026-12-17T10:00:00.000000000Z","Action":"output","Package":"ex/a","Test":"TestSkip","Output":"    skip_test.go:7: not on linux\n"}
+{"Time":"2026-12-17T10:00:00.000000000Z","Action":"output","Package":"ex/a","Test":"TestSkip","Output":"--- SKIP: TestSkip (0.00s)\n"}
+{"Time":"2026-12-17T10:00:00.000000000Z","Action":"skip","Package":"ex/a","Test":"TestSkip","Elapsed":0.01}
+{"Time":"2026-12-17T10:00:00.000000000Z","Action":"run","Package":"ex/a","Test":"TestBroken"}
+{"Time":"2026-12-17T10:00:00.000000000Z","Action":"output","Package":"ex/a","Test":"TestBroken","Output":"=== RUN   TestBroken\n"}
+{"Time":"2026-12-17T10:00:00.000000000Z","Action":"output","Package":"ex/a","Test":"TestBroken","Output":"    broken_test.go:9: always fails\n"}
+{"Time":"2026-12-17T10:00:00.000000000Z","Action":"output","Package":"ex/a","Test":"TestBroken","Output":"--- FAIL: TestBroken (0.00s)\n"}
+{"Time":"2026-12-17T10:00:00.000000000Z","Action":"fail","Package":"ex/a","Test":"TestBroken","Elapsed":0.01}
+{"Time":"2026-12-17T10:00:00.000000000Z","Action":"run","Package":"ex/a","Test":"TestWatch"}
+{"Time":"2026-12-17T10:00:00.000000000Z","Action":"output","Package":"ex/a","Test":"TestWatch","Output":"=== RUN   TestWatch\n"}
+{"Time":"2026-12-17T10:00:00.000000000Z","Action":"output","Package":"ex/a","Test":"TestWatch","Output":"    watch_test.go:120: timed out waiting for event\n"}
+{"Time":"2026-12-17T10:00:00.000000000Z","Action":"output","Package":"ex/a","Test":"TestWatch","Output":"--- FAIL: TestWatch (0.01s)\n"}
+{"Time":"2026-12-17T10:00:00.000000000Z","Action":"fail","Package":"ex/a","Test":"TestWatch","Elapsed":0.01}
+{"Time":"2026-12-17T10:00:00.000000000Z","Action":"run","Package":"ex/a","Test":"TestSteady"}
+{"Time":"2026-12-17T10:00:00.000000000Z","Action":"output","Package":"ex/a","Test":"TestSteady","Output":"=== RUN   TestSteady\n"}
+{"Time":"2026-12-17T10:00:00.000000000Z","Action":"output","Package":"ex/a","Test":"TestSteady","Output":"--- PASS: TestSteady (0.00s)\n"}
+{"Time":"2026-12-17T10:00:00.000000000Z","Action":"pass","Package":"ex/a","Test":"TestSteady","Elapsed":0.01}
+{"Time":"2026-12-17T10:00:00.000000000Z","Action":"run","Package":"ex/a","Test":"TestSub"}
+{"Time":"2026-12-17T10:00:00.000000000Z","Action":"output","Package":"ex/a","Test":"TestSub","Output":"=== RUN   TestSub\n"}
+{"Time":"2026-12-17T10:00:00.000000000Z","Action":"run","Package":"ex/a","Test":"TestSub/ok"}
+{"Time":"2026-12-17T10:00:00.000000000Z","Action":"output","Package":"ex/a","Test":"TestSub/ok","Output":"=== RUN   TestSub/ok\n"}
+{"Time":"2026-12-17T10:00:00.000000000Z","Action":"output","Package":"ex/a","Test":"TestSub/ok","Output":"--- PASS: TestSub/ok (0.00s)\n"}
+{"Time":"2026-12-17T10:00:00.000000000Z","Action":"pass","Package":"ex/a","Test":"TestSub/ok","Elapsed":0.01}
+{"Time":"2026-12-17T10:00:00.000000000Z","Action":"run","Package":"ex/a","Test":"TestSub/bad"}
+{"Time":"2026-12-17T10:00:00.000000000Z","Action":"output","Package":"ex/a","Test":"TestSub/bad","Output":"=== RUN   TestSub/bad\n"}
+{"Time":"2026-12-17T10:00:00.000000000Z","Action":"output","Package":"ex/a","Test":"TestSub/bad","Output":"--- PASS: TestSub/bad (0.00s)\n"}
+{"Time":"2026-12-17T10:00:00.000000000Z","Action":"pass","Package":"ex/a","Test":"TestSub/bad","Elapsed":0.01}
+{"Time":"2026-12-17T10:00:00.000000000Z","Action":"output","Package":"ex/a","Test":"TestSub","Output":"--- PASS: TestSub (0.00s)\n"}
+{"Time":"2026-12-17T10:00:00.000000000Z","Action":"pass","Package":"ex/a","Test":"TestSub","Elapsed":0.01}
+{"Time":"2026-12-17T10:00:00.000000000Z","Action":"run","Package":"ex/a","Test":"TestSkip"}
+{"Time":"2026-12-17T10:00:00.000000000Z","Action":"output","Package":"ex/a","Test":"TestSkip","Output":"--- SKIP: TestSkip (0.00s)\n"}
+{"Time":"2026-12-17T10:00:00.000000000Z","Action":"skip","Package":"ex/a","Test":"TestSkip","Elapsed":0.01}
+{"Time":"2026-12-17T10:00:00.000000000Z","Action":"run","Package":"ex/a","Test":"TestWatch"}
+{"Time":"2026-12-17T10:00:00.000000000Z","Action":"output","Package":"ex/a","Test":"TestWatch","Output":"=== RUN   TestWatch\n"}
+{"Time":"2026-12-17T10:00:00.000000000Z","Action":"output","Package":"ex/a","Test":"TestWatch","Output":"==================\n"}
+{"Time":"2026-12-17T10:00:00.000000000Z","Action":"output","Package":"ex/a","Test":"TestWatch","Output":"WARNING: DATA RACE\n"}
+{"Time":"2026-12-17T10:00:00.000000000Z","Action":"output","Package":"ex/a","Test":"TestWatch","Output":"Write at 0x00c0001a2000 by goroutine 8:\n"}
+{"Time":"2026-12-17T10:00:00.000000000Z","Action":"output","Package":"ex/a","Test":"TestWatch","Output":"    testing.go:1617: race detected during execution of test\n"}
+{"Time":"2026-12-17T10:00:00.000000000Z","Action":"output","Package":"ex/a","Test":"TestWatch","Output":"--- FAIL: TestWatch (0.02s)\n"}
+{"Time":"2026-12-17T10:00:00.000000000Z","Action":"fail","Package":"ex/a","Test":"TestWatch","Elapsed":0.01}
+{"Time":"2026-12-17T10:00:00.000000000Z","Action":"run","Package":"ex/a","Test":"TestSteady"}
+{"Time":"2026-12-17T10:00:00.000000000Z","Action":"output","Package":"ex/a","Test":"TestSteady","Output":"--- PASS: TestSteady (0.00s)\n"}
+{"Time":"2026-12-17T10:00:00.000000000Z","Action":"pass","Package":"ex/a","Test":"TestSteady","Elapsed":0.01}
+{"Time":"2026-12-17T10:00:00.000000000Z","Action":"run","Package":"ex/a","Test":"TestSub"}
+{"Time":"2026-12-17T10:00:00.000000000Z","Action":"output","Package":"ex/a","Test":"TestSub","Output":"=== RUN   TestSub\n"}
+{"Time":"2026-12-17T10:00:00.000000000Z","Action":"run","Package":"ex/a","Test":"TestSub/ok"}
+{"Time":"2026-12-17T10:00:00.000000000Z","Action":"pass","Package":"ex/a","Test":"TestSub/ok","Elapsed":0.01}
+{"Time":"2026-12-17T10:00:00.000000000Z","Action":"run","Package":"ex/a","Test":"TestSub/bad"}
+{"Time":"2026-12-17T10:00:00.000000000Z","Action":"pass","Package":"ex/a","Test":"TestSub/bad","Elapsed":0.01}
+{"Time":"2026-12-17T10:00:00.000000000Z","Action":"pass","Package":"ex/a","Test":"TestSub","Elapsed":0.01}
+{"Time":"2026-12-17T10:00:00.000000000Z","Action":"run","Package":"ex/a","Test":"TestBroken"}
+{"Time":"2026-12-17T10:00:00.000000000Z","Action":"output","Package":"ex/a","Test":"TestBroken","Output":"    broken_test.go:9: always fails\n"}
+{"Time":"2026-12-17T10:00:00.000000000Z","Action":"output","Package":"ex/a","Test":"TestBroken","Output":"--- FAIL: TestBroken (0.00s)\n"}
+{"Time":"2026-12-17T10:00:00.000000000Z","Action":"fail","Package":"ex/a","Test":"TestBroken","Elapsed":0.01}
+{"Time":"2026-12-17T10:00:00.000000000Z","Action":"run","Package":"ex/a","Test":"TestSkip"}
+{"Time":"2026-12-17T10:00:00.000000000Z","Action":"skip","Package":"ex/a","Test":"TestSkip","Elapsed":0.01}
+{"Time":"2026-12-17T10:00:00.000000000Z","Action":"output","Package":"ex/a","Output":"FAIL\n"}
+{"Time":"2026-12-17T10:00:00.000000000Z","Action":"output","Package":"ex/a","Output":"FAIL\tex/a\t0.912s\n"}
+{"Time":"2026-12-17T10:00:00.000000000Z","Action":"fail","Package":"ex/a","Elapsed":0.912}
+{"Time":"2026-12-17T10:00:00.000000000Z","Action":"start","Package":"ex/b"}
+{"Time":"2026-12-17T10:00:00.000000000Z","Action":"run","Package":"ex/b","Test":"TestB"}
+{"Time":"2026-12-17T10:00:00.000000000Z","Action":"output","Package":"ex/b","Test":"TestB","Output":"--- PASS: TestB (0.00s)\n"}
+{"Time":"2026-12-17T10:00:00.000000000Z","Action":"pass","Package":"ex/b","Test":"TestB","Elapsed":0.01}
+{"Time":"2026-12-17T10:00:00.000000000Z","Action":"run","Package":"ex/b","Test":"TestB"}
+{"Time":"2026-12-17T10:00:00.000000000Z","Action":"output","Package":"ex/b","Test":"TestB","Output":"--- PASS: TestB (0.00s)\n"}
+{"Time":"2026-12-17T10:00:00.000000000Z","Action":"pass","Package":"ex/b","Test":"TestB","Elapsed":0.01}
+{"Time":"2026-12-17T10:00:00.000000000Z","Action":"run","Package":"ex/b","Test":"TestB"}
+{"Time":"2026-12-17T10:00:00.000000000Z","Action":"output","Package":"ex/b","Test":"TestB","Output":"--- PASS: TestB (0.00s)\n"}
+{"Time":"2026-12-17T10:00:00.000000000Z","Action":"pass","Package":"ex/b","Test":"TestB","Elapsed":0.01}
+{"Time":"2026-12-17T10:00:00Z","Action":"output","Package":"ex/b","Output":"PASS\n"}
+{"Time":"2026-12-17T10:00:00Z","Action":"output","Package":"ex/b","Output":"ok  \tex/b\t0.011s\n"}
+{"Time":"2026-12-17T10:00:00.000000000Z","Action":"pass","Package":"ex/b","Elapsed":0.011}
+{"Time":"2026-12-17T10:00:00Z","Action":"output","Pack

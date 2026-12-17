@@ -1,0 +1,26 @@
+{"Time":"2026-12-17T10:00:00Z","Action":"start","Package":"ex/crash"}
+{"Time":"2026-12-17T10:00:00Z","Action":"run","Package":"ex/crash","Test":"TestOk"}
+{"Time":"2026-12-17T10:00:00Z","Action":"output","Package":"ex/crash","Test":"TestOk","Output":"=== RUN   TestOk\n"}
+{"Time":"2026-12-17T10:00:00Z","Action":"output","Package":"ex/crash","Test":"TestOk","Output":"--- PASS: TestOk (0.00s)\n"}
+{"Time":"2026-12-17T10:00:00Z","Action":"pass","Package":"ex/crash","Test":"TestOk","Elapsed":0}
+{"Time":"2026-12-17T10:00:00Z","Action":"run","Package":"ex/crash","Test":"TestPanic"}
+{"Time":"2026-12-17T10:00:00Z","Action":"output","Package":"ex/crash","Test":"TestPanic","Output":"=== RUN   TestPanic\n"}
+{"Time":"2026-12-17T10:00:00Z","Action":"output","Package":"ex/crash","Test":"TestPanic","Output":"--- FAIL: TestPanic (0.00s)\n"}
+{"Time":"2026-12-17T10:00:00Z","Action":"output","Package":"ex/crash","Test":"TestPanic","Output":"panic: assignment to entry in nil map [recovered, repanicked]\n"}
+{"Time":"2026-12-17T10:00:00Z","Action":"output","Package":"ex/crash","Test":"TestPanic","Output":"\n"}
+{"Time":"2026-12-17T10:00:00Z","Action":"output","Package":"ex/crash","Test":"TestPanic","Output":"goroutine 8 [running]:\n"}
+{"Time":"2026-12-17T10:00:00Z","Action":"output","Package":"ex/crash","Test":"TestPanic","Output":"testing.tRunner.func1.2({0x55a7a0, 0x6cacd0})\n"}
+{"Time":"2026-12-17T10:00:00Z","Action":"output","Package":"ex/crash","Test":"TestPanic","Output":"\t/usr/lib/golang/src/testing/testing.go:1974 +0x232\n"}
+{"Time":"2026-12-17T10:00:00Z","Action":"output","Package":"ex/crash","Test":"TestPanic","Output":"testing.tRunner.func1()\n"}
+{"Time":"2026-12-17T10:00:00Z","Action":"output","Package":"ex/crash","Test":"TestPanic","Output":"\t/usr/lib/golang/src/testing/testing.go:1977 +0x349\n"}
+{"Time":"2026-12-17T10:00:00Z","Action":"output","Package":"ex/crash","Test":"TestPanic","Output":"panic({0x55a7a0?, 0x6cacd0?})\n"}
+{"Time":"2026-12-17T10:00:00Z","Action":"output","Package":"ex/crash","Test":"TestPanic","Output":"\t/usr/lib/golang/src/runtime/panic.go:860 +0x13a\n"}
+{"Time":"2026-12-17T10:00:00Z","Action":"output","Package":"ex/crash","Test":"TestPanic","Output":"ex/crash.TestPanic(0x20396c9bc488?)\n"}
+{"Time":"2026-12-17T10:00:00Z","Action":"output","Package":"ex/crash","Test":"TestPanic","Output":"\t/src/ex/crash/p_test.go:4 +0x28\n"}
+{"Time":"2026-12-17T10:00:00Z","Action":"output","Package":"ex/crash","Test":"TestPanic","Output":"testing.tRunner(0x20396c9bc488, 0x592e38)\n"}
+{"Time":"2026-12-17T10:00:00Z","Action":"output","Package":"ex/crash","Test":"TestPanic","Output":"\t/usr/lib/golang/src/testing/testing.go:2036 +0xea\n"}
+{"Time":"2026-12-17T10:00:00Z","Action":"output","Package":"ex/crash","Test":"TestPanic","Output":"created by testing.(*T).Run in goroutine 1\n"}
+{"Time":"2026-12-17T10:00:00Z","Action":"output","Package":"ex/crash","Test":"TestPanic","Output":"\t/usr/lib/golang/src/testing/testing.go:2101 +0x4c5\n"}
+{"Time":"2026-12-17T10:00:00Z","Action":"fail","Package":"ex/crash","Test":"TestPanic","Elapsed":0}
+{"Time":"2026-12-17T10:00:00Z","Action":"output","Package":"ex/crash","Output":"FAIL\tex/crash\t0.003s\n"}
+{"Time":"2026-12-17T10:00:00Z","Action":"fail","Package":"ex/crash","Elapsed":0.004}
