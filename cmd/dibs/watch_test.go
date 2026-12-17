@@ -60,8 +60,14 @@ func TestRunWatchNoScopes(t *testing.T) {
 }
 
 func TestRunWatchIntervalTooSmall(t *testing.T) {
+	// If validation ever breaks, the watch would start and poll forever; the
+	// deadline makes that regression fail in seconds instead of hanging.
+	fake := &fakeFindGitHub{}
+	fake.use(t)
+	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+	defer cancel()
 	var out, errOut bytes.Buffer
-	if err := run(context.Background(), []string{"watch", "--interval", "30s", "o/r"}, &out, &errOut); !errors.Is(err, errUsage) {
+	if err := run(ctx, []string{"watch", "--interval", "30s", "--state", filepath.Join(t.TempDir(), "s.json"), "o/r"}, &out, &errOut); !errors.Is(err, errUsage) {
 		t.Errorf("run(watch --interval 30s o/r) = %v, want usage error", err)
 	}
 }
