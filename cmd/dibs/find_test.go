@@ -23,11 +23,12 @@ import (
 
 // fakeFindGitHub serves search and comments for runFind tests.
 type fakeFindGitHub struct {
-	mu       sync.Mutex
-	requests int
-	queries  []string
-	items    []github.Issue
-	comments map[string][]github.Comment // key "owner/repo#n"
+	mu           sync.Mutex
+	requests     int
+	queries      []string
+	items        []github.Issue
+	comments     map[string][]github.Comment // key "owner/repo#n"
+	searchStatus int                         // non-zero: /search/issues fails with this HTTP status
 }
 
 func (f *fakeFindGitHub) client(t *testing.T) *github.Client {
@@ -40,7 +41,12 @@ func (f *fakeFindGitHub) client(t *testing.T) *github.Client {
 		case r.URL.Path == "/search/issues":
 			f.mu.Lock()
 			f.queries = append(f.queries, r.URL.Query().Get("q"))
+			status := f.searchStatus
 			f.mu.Unlock()
+			if status != 0 {
+				http.Error(w, `{"message":"Validation Failed"}`, status)
+				return
+			}
 			w.Header().Set("Content-Type", "application/json")
 			_ = json.NewEncoder(w).Encode(github.SearchResult{TotalCount: len(f.items), Items: f.items})
 		case strings.HasSuffix(r.URL.Path, "/timeline"):
