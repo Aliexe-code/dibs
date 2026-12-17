@@ -77,7 +77,7 @@ func runWatch(ctx context.Context, args []string, stdout, stderr io.Writer) erro
 		return err
 	}
 	q := buildQuery(scopes)
-	if len(scopes) == 0 || q.StaleAfter <= 0 || *interval < 0 {
+	if len(scopes) == 0 || q.StaleAfter <= 0 || *interval < time.Minute {
 		fs.Usage()
 		return errUsage
 	}
