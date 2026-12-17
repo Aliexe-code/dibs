@@ -166,13 +166,38 @@ LIKELY
 
 Flags: `--prs N` (how many recent merged PRs to sample for checks and labels, default 10), `--json`.
 
+### `dibs mine [flags]`
+
+Where are your open PRs stuck, and who are they waiting on? For each open PR it says whether the
+ball is in **your** court and why (draft, CI failing, merge conflict, changes requested, or a
+comment to reply to). If it is waiting on **reviewers** or **maintainers**, it says for how long
+and flags a polite ping once that passes 7 days. It also lists PRs where someone requested
+**your** review. PRs whose details could not be fetched go in a final `COULD NOT INSPECT` section.
+
+```console
+$ dibs mine
+alice · 4 open PRs · 2 on you · 1 review requested from you
+
+ON YOU
+  etcd-io/bbolt#812           fix freelist leak on reopen    CI failing: DCO                3d
+  kubernetes/kubernetes#1234  kubelet: retry probe           changes requested by @liggitt  1d
+WAITING ON OTHERS
+  prometheus/prometheus#99    tsdb: faster head compaction   review requested from @bwplotka  12d  ← ping?
+  etcd-io/etcd#17001          server: trim lease logs        approved — waiting to merge      2d
+REVIEW REQUESTED FROM YOU
+  org/repo#5                  add retries                    by @bob                          updated 2d ago
+```
+
+Flags: `--user LOGIN` (default: the authenticated user), `--limit N` (own PRs to inspect, default 50,
+at most 100), `--json`.
+
 All commands accept `--json` for scripting.
 
 ## Roadmap
 
 - **v0.1**: `health`, `check`
 - **v0.2**: `find` (done — free issues across repos), `watch` (done — be first on new issues), `who` (done — who to ask about a file)
-- **v0.3**: `rules` (done — DCO/CLA/Prow detection), `mine` (your open PRs and who's waiting on whom), `flaky` (hunt flaky Go tests)
+- **v0.3**: `rules` (done — DCO/CLA/Prow detection), `mine` (done — your open PRs and who's waiting on whom), `flaky` (hunt flaky Go tests)
 - **Later**: TUI, local cache, CV export, project recommendations
 
 ## Contributing
