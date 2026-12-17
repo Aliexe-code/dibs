@@ -195,13 +195,69 @@ REVIEW REQUESTED FROM YOU
 Flags: `--user LOGIN` (default: the authenticated user), `--limit N` (own PRs to inspect, default 50,
 at most 100), `--json`.
 
+### `dibs flaky [flags] <owner/repo | repo URL>`
+
+A flaky test is a real bug that nobody has claimed, which makes it one of the best first
+contributions in projects like etcd or Kubernetes. This lists the open flaky-test issues in a
+repo that are **free to take**, with the Go test names pulled out of their titles. It searches by
+the usual flaky labels (`flaky`, `kind/flake`, ...) and by title, merges the two, and uses the same
+verdicts as `dibs find`. `STALE-CLAIM` issues are shown unless `--free-only` is given.
+
+```console
+$ dibs flaky etcd-io/etcd
+etcd-io/etcd · 2 open flaky-test issues free to take
+
+ISSUE   VERDICT      AGE      TESTS                           TITLE
+#19870  FREE         12d ago  TestMemberPromote               Flaky TestMemberPromote in integration
+#19521  STALE-CLAIM  3mo ago  TestV3WatchRestoreSnapshotUns…  Flaky TestV3WatchRestoreSnapshotUnsync
+
+scanned 31 issues · kept 2 · dropped: CLAIMED 20, HAS-OPEN-PR 7 · errors 0
+
+reproduce locally: dibs flaky run -run 'TestMemberPromote|TestV3WatchRestoreSnapshotUnsync' ./...
+```
+
+An issue found by both searches is counted twice in `scanned`.
+
+Flags: `--limit N` (default 20), `--free-only`, `--json`.
+
+### `dibs flaky run [flags] <packages...> [-- extra go test flags]`
+
+Reproduce a flaky test: runs `go test` many times with the race detector and shuffled test
+order (run it from the repo root), and reports the tests that fail only sometimes (`FLAKY`) or
+every time (`BROKEN`), how many runs hit a data race, the output of each test's first failure, and
+packages that failed to build, panicked or timed out. It replaces the `oss-flaky` shell script.
+Packages go before `--`; everything after it is passed to `go test` unchanged. The exit code is 0
+whether or not flakes are found.
+
+```console
+$ dibs flaky run --count 20 ./tests/... -- -cpu=1,4
+running: go test -json -shuffle=on -count=20 -race -timeout 30m0s -cpu=1,4 ./tests/...
+FAIL go.etcd.io/etcd/tests/v3/integration TestWatchRestore
+FLAKY   TestWatchRestore  go.etcd.io/etcd/tests/v3/integration  failed 3/20  races 1
+BROKEN  TestCompactAll    go.etcd.io/etcd/server/v3/mvcc        failed 20/20
+
+--- TestWatchRestore (first failure)
+        watch_test.go:120: timed out waiting for event
+    --- FAIL: TestWatchRestore (0.50s)
+PACKAGE go.etcd.io/etcd/raft: timeout
+    panic: test timed out after 30m0s
+
+1140 runs of 57 tests · 1 flaky · 1 broken · 1 package failure
+```
+
+At most 15 output lines are shown per test or package. When nothing fails it prints
+`clean: no failures in N runs of M tests.`
+
+Flags: `--count N` (runs per test, default 20), `--run REGEX`, `--race` (default true),
+`--timeout D` (default 30m), `--json`.
+
 All commands accept `--json` for scripting.
 
 ## Roadmap
 
 - **v0.1**: `health`, `check`
 - **v0.2**: `find` (done — free issues across repos), `watch` (done — be first on new issues), `who` (done — who to ask about a file)
-- **v0.3**: `rules` (done — DCO/CLA/Prow detection), `mine` (done — your open PRs and who's waiting on whom), `flaky` (hunt flaky Go tests)
+- **v0.3**: `rules` (done — DCO/CLA/Prow detection), `mine` (done — your open PRs and who's waiting on whom), `flaky` (done — flaky-test issues to take, and local reproduction)
 - **Later**: TUI, local cache, CV export, project recommendations
 
 ## Contributing

@@ -5,7 +5,6 @@ package main
 import (
 	"bytes"
 	"context"
-	"encoding/json"
 	"flag"
 	"fmt"
 	"io"
@@ -104,9 +103,7 @@ func runFind(ctx context.Context, args []string, stdout, stderr io.Writer) error
 		return err
 	}
 	if *asJSON {
-		enc := json.NewEncoder(stdout)
-		enc.SetIndent("", "  ")
-		return enc.Encode(res)
+		return encodeJSON(stdout, res)
 	}
 	printFind(stdout, res, now)
 	return nil
@@ -119,7 +116,7 @@ func printFind(w io.Writer, res find.Result, now time.Time) {
 	for _, cand := range res.Candidates {
 		fmt.Fprintf(tw, "%s\t%s#%d\t%s\t%d\t%s\n",
 			cand.Verdict, cand.Repo, cand.Number, ago(now, cand.LastActivity),
-			cand.Comments, truncate(strings.Join(strings.Fields(cand.Title), " "), 70))
+			cand.Comments, flatTitle(cand.Title, 70))
 	}
 	tw.Flush()
 	lines := strings.Split(strings.TrimRight(buf.String(), "\n"), "\n")
@@ -128,12 +125,23 @@ func printFind(w io.Writer, res find.Result, now time.Time) {
 		fmt.Fprintln(w, lines[i+1])
 		fmt.Fprintf(w, "  %s\n", cand.URL)
 	}
-	keptStr := fmt.Sprint(res.Kept)
-	if res.Kept > len(res.Candidates) {
-		keptStr = fmt.Sprintf("%d (showing %d)", res.Kept, len(res.Candidates))
+	fmt.Fprintln(w, scanFooter(res.Scanned, res.Kept, len(res.Candidates), res.Rejected, res.Errors))
+}
+
+// flatTitle flattens a title to one line and truncates it to n runes.
+func flatTitle(s string, n int) string {
+	return truncate(strings.Join(strings.Fields(s), " "), n)
+}
+
+// scanFooter summarises a search: how many issues were scanned, kept (and
+// shown, when fewer), and dropped by verdict.
+func scanFooter(scanned, kept, shown int, rejected map[check.Verdict]int, errs int) string {
+	keptStr := fmt.Sprint(kept)
+	if kept > shown {
+		keptStr = fmt.Sprintf("%d (showing %d)", kept, shown)
 	}
-	fmt.Fprintf(w, "scanned %d issues · kept %s · dropped: %s · errors %d\n",
-		res.Scanned, keptStr, droppedSummary(res.Rejected), res.Errors)
+	return fmt.Sprintf("scanned %d issues · kept %s · dropped: %s · errors %d",
+		scanned, keptStr, droppedSummary(rejected), errs)
 }
 
 func droppedSummary(rejected map[check.Verdict]int) string {

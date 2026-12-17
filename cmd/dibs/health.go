@@ -4,7 +4,6 @@ package main
 
 import (
 	"context"
-	"encoding/json"
 	"flag"
 	"fmt"
 	"io"
@@ -83,9 +82,7 @@ func runHealth(ctx context.Context, args []string, stdout, stderr io.Writer) err
 	}
 
 	if *asJSON {
-		enc := json.NewEncoder(stdout)
-		enc.SetIndent("", "  ")
-		if err := enc.Encode(ok); err != nil {
+		if err := encodeJSON(stdout, ok); err != nil {
 			return err
 		}
 	} else {

@@ -1,0 +1,13 @@
+{"ImportPath":"ex/xt_test [ex/xt.test]","Action":"build-output","Output":"# ex/xt_test [ex/xt.test]\n"}
+{"ImportPath":"ex/xt_test [ex/xt.test]","Action":"build-output","Output":"xt/x_test.go:3:39: cannot use \"s\" (untyped string constant) as int value in variable declaration\n"}
+{"ImportPath":"ex/xt_test [ex/xt.test]","Action":"build-fail"}
+{"Time":"2026-12-17T10:00:00Z","Action":"start","Package":"ex/xt"}
+{"Time":"2026-12-17T10:00:00Z","Action":"output","Package":"ex/xt","Output":"FAIL\tex/xt [build failed]\n"}
+{"Time":"2026-12-17T10:00:00Z","Action":"fail","Package":"ex/xt","Elapsed":0,"FailedBuild":"ex/xt_test [ex/xt.test]"}
+{"ImportPath":"ex/vet [ex/vet.test]","Action":"build-output","Output":"# ex/vet\n"}
+{"ImportPath":"ex/vet [ex/vet.test]","Action":"build-output","Output":"# [ex/vet]\n"}
+{"ImportPath":"ex/vet [ex/vet.test]","Action":"build-output","Output":"vet/v_test.go:3:35: (*testing.common).Logf format %d has arg \"s\" of wrong type string\n"}
+{"ImportPath":"ex/vet [ex/vet.test]","Action":"build-fail"}
+{"Time":"2026-12-17T10:00:00Z","Action":"start","Package":"ex/vet"}
+{"Time":"2026-12-17T10:00:00Z","Action":"output","Package":"ex/vet","Output":"FAIL\tex/vet [build failed]\n"}
+{"Time":"2026-12-17T10:00:00Z","Action":"fail","Package":"ex/vet","Elapsed":0,"FailedBuild":"ex/vet [ex/vet.test]"}

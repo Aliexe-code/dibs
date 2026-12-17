@@ -1,0 +1,38 @@
+{"Time":"2026-12-17T10:00:00Z","Action":"start","Package":"ex/slow"}
+{"Time":"2026-12-17T10:00:00Z","Action":"run","Package":"ex/slow","Test":"TestSlow"}
+{"Time":"2026-12-17T10:00:00Z","Action":"output","Package":"ex/slow","Test":"TestSlow","Output":"=== RUN   TestSlow\n"}
+{"Time":"2026-12-17T10:00:00Z","Action":"output","Package":"ex/slow","Test":"TestSlow","Output":"panic: test timed out after 1s\n"}
+{"Time":"2026-12-17T10:00:00Z","Action":"output","Package":"ex/slow","Test":"TestSlow","Output":"\trunning tests:\n"}
+{"Time":"2026-12-17T10:00:00Z","Action":"output","Package":"ex/slow","Test":"TestSlow","Output":"\t\tTestSlow (1s)\n"}
+{"Time":"2026-12-17T10:00:00Z","Action":"output","Package":"ex/slow","Test":"TestSlow","Output":"\n"}
+{"Time":"2026-12-17T10:00:00Z","Action":"output","Package":"ex/slow","Test":"TestSlow","Output":"goroutine 17 [running]:\n"}
+{"Time":"2026-12-17T10:00:00Z","Action":"output","Package":"ex/slow","Test":"TestSlow","Output":"testing.(*M).startAlarm.func1()\n"}
+{"Time":"2026-12-17T10:00:00Z","Action":"output","Package":"ex/slow","Test":"TestSlow","Output":"\t/usr/lib/golang/src/testing/testing.go:2802 +0x354\n"}
+{"Time":"2026-12-17T10:00:00Z","Action":"output","Package":"ex/slow","Test":"TestSlow","Output":"created by time.goFunc\n"}
+{"Time":"2026-12-17T10:00:00Z","Action":"output","Package":"ex/slow","Test":"TestSlow","Output":"\t/usr/lib/golang/src/time/sleep.go:215 +0x2d\n"}
+{"Time":"2026-12-17T10:00:00Z","Action":"output","Package":"ex/slow","Test":"TestSlow","Output":"\n"}
+{"Time":"2026-12-17T10:00:00Z","Action":"output","Package":"ex/slow","Test":"TestSlow","Output":"goroutine 1 [chan receive]:\n"}
+{"Time":"2026-12-17T10:00:00Z","Action":"output","Package":"ex/slow","Test":"TestSlow","Output":"testing.(*T).Run(0x29d35d5f6008, {0x5857ef?, 0x0?}, 0x592e28)\n"}
+{"Time":"2026-12-17T10:00:00Z","Action":"output","Package":"ex/slow","Test":"TestSlow","Output":"\t/usr/lib/golang/src/testing/testing.go:2109 +0x4e5\n"}
+{"Time":"2026-12-17T10:00:00Z","Action":"output","Package":"ex/slow","Test":"TestSlow","Output":"testing.runTests.func1(0x29d35d5f6008)\n"}
+{"Time":"2026-12-17T10:00:00Z","Action":"output","Package":"ex/slow","Test":"TestSlow","Output":"\t/usr/lib/golang/src/testing/testing.go:2585 +0x3e\n"}
+{"Time":"2026-12-17T10:00:00Z","Action":"output","Package":"ex/slow","Test":"TestSlow","Output":"testing.tRunner(0x29d35d5f6008, 0x29d35d5c8c58)\n"}
+{"Time":"2026-12-17T10:00:00Z","Action":"output","Package":"ex/slow","Test":"TestSlow","Output":"\t/usr/lib/golang/src/testing/testing.go:2036 +0xea\n"}
+{"Time":"2026-12-17T10:00:00Z","Action":"output","Package":"ex/slow","Test":"TestSlow","Output":"testing.runTests({0x584c84, 0x2}, {0x584fb7, 0x5}, 0x29d35d54c0c0, {0x6cb330, 0x1, 0x1}, {0xc2c1258b283bf330, 0x3b9c9e9c, ...})\n"}
+{"Time":"2026-12-17T10:00:00Z","Action":"output","Package":"ex/slow","Test":"TestSlow","Output":"\t/usr/lib/golang/src/testing/testing.go:2583 +0x505\n"}
+{"Time":"2026-12-17T10:00:00Z","Action":"output","Package":"ex/slow","Test":"TestSlow","Output":"testing.(*M).Run(0x29d35d5cc140)\n"}
+{"Time":"2026-12-17T10:00:00Z","Action":"output","Package":"ex/slow","Test":"TestSlow","Output":"\t/usr/lib/golang/src/testing/testing.go:2443 +0x6ac\n"}
+{"Time":"2026-12-17T10:00:00Z","Action":"output","Package":"ex/slow","Test":"TestSlow","Output":"main.main()\n"}
+{"Time":"2026-12-17T10:00:00Z","Action":"output","Package":"ex/slow","Test":"TestSlow","Output":"\t_testmain.go:46 +0x9b\n"}
+{"Time":"2026-12-17T10:00:00Z","Action":"output","Package":"ex/slow","Test":"TestSlow","Output":"\n"}
+{"Time":"2026-12-17T10:00:00Z","Action":"output","Package":"ex/slow","Test":"TestSlow","Output":"goroutine 7 [sleep]:\n"}
+{"Time":"2026-12-17T10:00:00Z","Action":"output","Package":"ex/slow","Test":"TestSlow","Output":"time.Sleep(0x12a05f200)\n"}
+{"Time":"2026-12-17T10:00:00Z","Action":"output","Package":"ex/slow","Test":"TestSlow","Output":"\t/usr/lib/golang/src/runtime/time.go:363 +0x165\n"}
+{"Time":"2026-12-17T10:00:00Z","Action":"output","Package":"ex/slow","Test":"TestSlow","Output":"ex/slow.TestSlow(0x29d35d5f6248?)\n"}
+{"Time":"2026-12-17T10:00:00Z","Action":"output","Package":"ex/slow","Test":"TestSlow","Output":"\t/src/ex/slow/t_test.go:3 +0x1d\n"}
+{"Time":"2026-12-17T10:00:00Z","Action":"output","Package":"ex/slow","Test":"TestSlow","Output":"testing.tRunner(0x29d35d5f6248, 0x592e28)\n"}
+{"Time":"2026-12-17T10:00:00Z","Action":"output","Package":"ex/slow","Test":"TestSlow","Output":"\t/usr/lib/golang/src/testing/testing.go:2036 +0xea\n"}
+{"Time":"2026-12-17T10:00:00Z","Action":"output","Package":"ex/slow","Test":"TestSlow","Output":"created by testing.(*T).Run in goroutine 1\n"}
+{"Time":"2026-12-17T10:00:00Z","Action":"output","Package":"ex/slow","Test":"TestSlow","Output":"\t/usr/lib/golang/src/testing/testing.go:2101 +0x4c5\n"}
+{"Time":"2026-12-17T10:00:00Z","Action":"output","Package":"ex/slow","Output":"FAIL\tex/slow\t1.004s\n"}
+{"Time":"2026-12-17T10:00:00Z","Action":"fail","Package":"ex/slow","Elapsed":1.004}

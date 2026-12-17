@@ -1,0 +1,6 @@
+{"ImportPath":"ex/broken [ex/broken.test]","Action":"build-output","Output":"# ex/broken [ex/broken.test]\n"}
+{"ImportPath":"ex/broken [ex/broken.test]","Action":"build-output","Output":"build/b_test.go:3:39: cannot use \"s\" (untyped string constant) as int value in variable declaration\n"}
+{"ImportPath":"ex/broken [ex/broken.test]","Action":"build-fail"}
+{"Time":"2026-12-17T10:00:00Z","Action":"start","Package":"ex/broken"}
+{"Time":"2026-12-17T10:00:00Z","Action":"output","Package":"ex/broken","Output":"FAIL\tex/broken [build failed]\n"}
+{"Time":"2026-12-17T10:00:00Z","Action":"fail","Package":"ex/broken","Elapsed":0,"FailedBuild":"ex/broken [ex/broken.test]"}
