@@ -284,6 +284,7 @@ func TestDetectCommitStyle(t *testing.T) {
 		{"conventional 7/10 below threshold", Evidence{Commits: conv(7, 10)}, ""},
 		{"conventional 4/4 too few", Evidence{Commits: conv(4, 4)}, ""},
 		{"conventional 4/5", Evidence{Commits: conv(4, 5)}, "likely"},
+		{"conventional case-insensitive", Evidence{Commits: msgs(5, "Fix(api): x")}, "likely"},
 		{"area 8/10", Evidence{Commits: area(8, 10)}, "likely"},
 		{"area 7/10 below threshold", Evidence{Commits: area(7, 10)}, ""},
 		{"area 4/4 too few", Evidence{Commits: area(4, 4)}, ""},
@@ -431,9 +432,9 @@ func TestDetectContributingFirstFileWins(t *testing.T) {
 	r := wantRule(t, ev, "dco", "likely")
 	hasEvidence(t, r, "mentioned in .github/CONTRIBUTING.md")
 	// Probe order is CONTRIBUTING.md, .github/, docs/, .rst.
-	for i, p := range ContributingPaths {
+	for i, p := range contributingPaths {
 		ev := Evidence{Files: files(p, "git commit -s")}
 		r := wantRule(t, ev, "dco", "likely")
-		hasEvidence(t, r, fmt.Sprintf("mentioned in %s", ContributingPaths[i]))
+		hasEvidence(t, r, fmt.Sprintf("mentioned in %s", contributingPaths[i]))
 	}
 }

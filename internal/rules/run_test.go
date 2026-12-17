@@ -7,6 +7,7 @@ import (
 	"context"
 	"encoding/base64"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
@@ -403,7 +404,7 @@ func TestRunPRCheckLookupFailuresAreNotes(t *testing.T) {
 		statusesStatus:  map[string]int{"sha2": 500},
 	}
 	rep := run(t, f, Options{})
-	if !reflect.DeepEqual(rep.Notes, []string{"3 PR check lookups failed"}) {
+	if !reflect.DeepEqual(rep.Notes, []string{"2 PR check lookups failed"}) {
 		t.Errorf("Notes = %q", rep.Notes)
 	}
 	prow, ok := find(rep.Rules, "prow")
@@ -446,3 +447,38 @@ func TestRunReportIsDeterministic(t *testing.T) {
 		}
 	}
 }
+
+func TestRunReturnsContextErrorInsteadOfNotes(t *testing.T) {
+	// Cancel when the named path is first requested, so the cancellation lands
+	// in a specific gather phase.
+	for _, trigger := range []string{"/contents/", "/commits", "/pulls", "/check-runs"} {
+		t.Run(trigger, func(t *testing.T) {
+			ctx, cancel := context.WithCancel(context.Background())
+			defer cancel()
+			f := &fakeGitHub{pulls: []github.PullRequest{pull(1, true)}}
+			inner := f.client(t)
+			base := inner.HTTP.Transport
+			if base == nil {
+				base = http.DefaultTransport
+			}
+			inner.HTTP.Transport = roundTripFunc(func(r *http.Request) (*http.Response, error) {
+				resp, err := base.RoundTrip(r)
+				if strings.Contains(r.URL.Path, trigger) {
+					cancel()
+				}
+				return resp, err
+			})
+			rep, err := Run(ctx, inner, "o/r", Options{})
+			if !errors.Is(err, context.Canceled) {
+				t.Fatalf("err = %v, want context.Canceled (report %+v)", err, rep)
+			}
+			if rep.Notes != nil || rep.Rules != nil {
+				t.Errorf("report = %+v, want zero", rep)
+			}
+		})
+	}
+}
+
+type roundTripFunc func(*http.Request) (*http.Response, error)
+
+func (f roundTripFunc) RoundTrip(r *http.Request) (*http.Response, error) { return f(r) }

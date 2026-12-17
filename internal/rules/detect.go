@@ -37,8 +37,8 @@ const (
 
 // Probed paths. Order matters: the first one that exists wins.
 var (
-	ContributingPaths = []string{"CONTRIBUTING.md", ".github/CONTRIBUTING.md", "docs/CONTRIBUTING.md", "CONTRIBUTING.rst"}
-	TemplatePaths     = []string{".github/pull_request_template.md", ".github/PULL_REQUEST_TEMPLATE.md", "PULL_REQUEST_TEMPLATE.md", "docs/pull_request_template.md"}
+	contributingPaths = []string{"CONTRIBUTING.md", ".github/CONTRIBUTING.md", "docs/CONTRIBUTING.md", "CONTRIBUTING.rst"}
+	templatePaths     = []string{".github/pull_request_template.md", ".github/PULL_REQUEST_TEMPLATE.md", "PULL_REQUEST_TEMPLATE.md", "docs/pull_request_template.md"}
 	commitlintPaths   = []string{".commitlintrc", ".commitlintrc.json", ".commitlintrc.yml", ".commitlintrc.yaml", "commitlint.config.js"}
 )
 
@@ -71,7 +71,7 @@ var (
 	claCheck       = regexp.MustCompile(`(^|[^a-z])(cla|easycla)([^a-z]|$)`)
 	claWord        = regexp.MustCompile(`\bCLA\b`)
 	dcoWord        = regexp.MustCompile(`(?i)\bdco\b`)
-	conventionalRe = regexp.MustCompile(`^(feat|fix|docs|chore|refactor|test|ci|build|perf|style|revert)(\([^)]*\))?!?: `)
+	conventionalRe = regexp.MustCompile(`(?i)^(feat|fix|docs|chore|refactor|test|ci|build|perf|style|revert)(\([^)]*\))?!?: `)
 	areaPrefixRe   = regexp.MustCompile(`^[\w./-]+(, ?[\w./-]+)*: `)
 )
 
@@ -102,19 +102,21 @@ type detector struct {
 
 func newDetector(ev Evidence) *detector {
 	d := &detector{ev: ev}
-	for _, p := range ContributingPaths {
-		if b, ok := ev.Files[p]; ok {
-			d.contribPath, d.contribText = p, string(b)
-			break
-		}
-	}
-	for _, p := range TemplatePaths {
-		if b, ok := ev.Files[p]; ok {
-			d.templatePath, d.templateText = p, string(b)
-			break
-		}
-	}
+	d.contribPath = firstExisting(ev.Files, contributingPaths)
+	d.contribText = string(ev.Files[d.contribPath])
+	d.templatePath = firstExisting(ev.Files, templatePaths)
+	d.templateText = string(ev.Files[d.templatePath])
 	return d
+}
+
+// firstExisting returns the first of paths present in files, or "".
+func firstExisting(files map[string][]byte, paths []string) string {
+	for _, p := range paths {
+		if _, ok := files[p]; ok {
+			return p
+		}
+	}
+	return ""
 }
 
 func (d *detector) has(path string) bool {
@@ -135,25 +137,26 @@ func names(m map[string]int, match func(lower string) bool) []string {
 	return out
 }
 
-func (d *detector) checkEvidence(kind string, found []string, m map[string]int) []string {
-	out := make([]string, 0, len(found))
+// evidenceFor finds the names in m (kind is "check" or "label") that satisfy
+// match and returns them with their evidence strings, both sorted by name.
+func (d *detector) evidenceFor(kind string, m map[string]int, match func(lower string) bool) (found, evidence []string) {
+	found = names(m, match)
+	evidence = make([]string, 0, len(found))
 	for _, name := range found {
-		out = append(out, fmt.Sprintf("%s %q on %d/%d recent merged PRs", kind, name, m[name], d.ev.PRs))
+		evidence = append(evidence, fmt.Sprintf("%s %q on %d/%d recent merged PRs", kind, name, m[name], d.ev.PRs))
 	}
-	return out
+	return found, evidence
 }
 
 func (d *detector) checks(match func(string) bool) (found, evidence []string) {
-	found = names(d.ev.Checks, match)
-	return found, d.checkEvidence("check", found, d.ev.Checks)
+	return d.evidenceFor("check", d.ev.Checks, match)
 }
 
 func (d *detector) labels(match func(string) bool) (found, evidence []string) {
-	found = names(d.ev.Labels, match)
-	return found, d.checkEvidence("label", found, d.ev.Labels)
+	return d.evidenceFor("label", d.ev.Labels, match)
 }
 
-func (d *detector) mentioned(path string) string { return "mentioned in " + path }
+func mentioned(path string) string { return "mentioned in " + path }
 
 func (d *detector) cla() (Rule, bool) {
 	checks, ev := d.checks(claCheck.MatchString)
@@ -174,7 +177,7 @@ func (d *detector) cla() (Rule, bool) {
 		return Rule{
 			ID: IDCLA, Level: Likely, Summary: "Sign the CLA",
 			Do:       "read the CLA section of " + d.contribPath + " and sign before your first PR",
-			Evidence: []string{d.mentioned(d.contribPath)},
+			Evidence: []string{mentioned(d.contribPath)},
 		}, true
 	}
 	return Rule{}, false
@@ -238,7 +241,7 @@ func (d *detector) dco() (Rule, bool) {
 		strings.Contains(lower, "developer certificate of origin") ||
 		dcoWord.MatchString(d.contribText) ||
 		strings.Contains(lower, "git commit -s")) {
-		rule.Level, rule.Evidence = Likely, []string{d.mentioned(d.contribPath)}
+		rule.Level, rule.Evidence = Likely, []string{mentioned(d.contribPath)}
 		return rule, true
 	}
 	return Rule{}, false
@@ -338,10 +341,10 @@ func (d *detector) changelog() (Rule, bool) {
 	}
 	var evidence []string
 	if strings.Contains(strings.ToLower(d.contribText), "changelog") && d.contribPath != "" {
-		evidence = append(evidence, d.mentioned(d.contribPath))
+		evidence = append(evidence, mentioned(d.contribPath))
 	}
 	if strings.Contains(strings.ToLower(d.templateText), "changelog") && d.templatePath != "" {
-		evidence = append(evidence, d.mentioned(d.templatePath))
+		evidence = append(evidence, mentioned(d.templatePath))
 	}
 	if len(evidence) == 0 {
 		return Rule{}, false

@@ -37,8 +37,8 @@ type Report struct {
 
 // probePaths is every file Run looks for, in a fixed order.
 func probePaths() []string {
-	paths := append([]string{}, ContributingPaths...)
-	paths = append(paths, TemplatePaths...)
+	paths := append([]string{}, contributingPaths...)
+	paths = append(paths, templatePaths...)
 	paths = append(paths, dcoFile, prowFile, ownersFile)
 	paths = append(paths, commitlintPaths...)
 	return append(paths, changesetFile)
@@ -69,22 +69,26 @@ func Run(ctx context.Context, c *github.Client, repo string, opts Options) (Repo
 	if failed > 0 {
 		rep.Notes = append(rep.Notes, fmt.Sprintf("%d file lookups failed", failed))
 	}
-	for _, p := range ContributingPaths {
-		if _, ok := ev.Files[p]; ok {
-			rep.Contributing = p
-			break
-		}
+	rep.Contributing = firstExisting(ev.Files, contributingPaths)
+	if err := ctx.Err(); err != nil {
+		return Report{}, err
 	}
 
 	commits, err := c.Commits(ctx, repo, "", time.Time{})
 	if err != nil {
 		rep.Notes = append(rep.Notes, fmt.Sprintf("recent commits unavailable: %v", err))
 	}
+	if err := ctx.Err(); err != nil {
+		return Report{}, err
+	}
 	ev.Commits = commitMessages(commits)
 
 	pulls, err := c.RecentPulls(ctx, repo, "closed", pullsPage)
 	if err != nil {
 		rep.Notes = append(rep.Notes, fmt.Sprintf("recent merged PRs unavailable: %v", err))
+	}
+	if err := ctx.Err(); err != nil {
+		return Report{}, err
 	}
 	merged := make([]github.PullRequest, 0, n)
 	for _, pr := range pulls {
@@ -94,6 +98,9 @@ func Run(ctx context.Context, c *github.Client, repo string, opts Options) (Repo
 	}
 	ev.PRs = len(merged)
 	ev.Checks, ev.Labels, failed = samplePRs(ctx, c, repo, merged)
+	if err := ctx.Err(); err != nil {
+		return Report{}, err
+	}
 	if failed > 0 {
 		rep.Notes = append(rep.Notes, fmt.Sprintf("%d PR check lookups failed", failed))
 	}
@@ -153,29 +160,31 @@ func commitMessages(commits []github.Commit) []string {
 }
 
 // samplePRs counts, once per PR, each check name, status context and label.
-// failed is the number of check-run and status lookups that failed.
+// failed is the number of PRs whose check-run or status lookup failed.
 func samplePRs(ctx context.Context, c *github.Client, repo string, prs []github.PullRequest) (checks, labels map[string]int, failed int) {
 	type result struct {
 		names  []string
-		failed int
+		failed bool
 	}
 	results := make([]result, len(prs))
 	par.ForEach(len(prs), concurrency, func(i int) {
 		sha := prs[i].Head.SHA
 		runs, err := c.CheckRunNames(ctx, repo, sha)
 		if err != nil {
-			results[i].failed++
+			results[i].failed = true
 		}
 		ctxs, err := c.StatusContexts(ctx, repo, sha)
 		if err != nil {
-			results[i].failed++
+			results[i].failed = true
 		}
 		results[i].names = append(runs, ctxs...)
 	})
 
 	checks, labels = map[string]int{}, map[string]int{}
 	for i, r := range results {
-		failed += r.failed
+		if r.failed {
+			failed++
+		}
 		count(checks, r.names)
 		var ls []string
 		for _, l := range prs[i].Labels {
