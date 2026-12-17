@@ -108,7 +108,7 @@ func printFind(w io.Writer, res find.Result, now time.Time) {
 	for _, cand := range res.Candidates {
 		fmt.Fprintf(tw, "%s\t%s#%d\t%s\t%d\t%s\n",
 			cand.Verdict, cand.Repo, cand.Number, ago(now, cand.LastActivity),
-			cand.Comments, truncate(cand.Title, 70))
+			cand.Comments, truncate(strings.Join(strings.Fields(cand.Title), " "), 70))
 	}
 	tw.Flush()
 	lines := strings.Split(strings.TrimRight(buf.String(), "\n"), "\n")
@@ -117,14 +117,9 @@ func printFind(w io.Writer, res find.Result, now time.Time) {
 		fmt.Fprintln(w, lines[i+1])
 		fmt.Fprintf(w, "  %s\n", cand.URL)
 	}
-	// Kept counts every issue that passed the filter, even those cut by --limit.
-	kept := res.Scanned
-	for _, n := range res.Rejected {
-		kept -= n
-	}
-	keptStr := fmt.Sprint(kept)
-	if kept > len(res.Candidates) {
-		keptStr = fmt.Sprintf("%d (showing %d)", kept, len(res.Candidates))
+	keptStr := fmt.Sprint(res.Kept)
+	if res.Kept > len(res.Candidates) {
+		keptStr = fmt.Sprintf("%d (showing %d)", res.Kept, len(res.Candidates))
 	}
 	fmt.Fprintf(w, "scanned %d issues · kept %s · dropped: %s · errors %d\n",
 		res.Scanned, keptStr, droppedSummary(res.Rejected), res.Errors)

@@ -451,6 +451,9 @@ func TestRunLimitTruncates(t *testing.T) {
 	if res.Scanned != 5 {
 		t.Errorf("Scanned = %d, want 5", res.Scanned)
 	}
+	if res.Kept != 5 {
+		t.Errorf("Kept = %d, want 5 (counted before Limit truncates)", res.Kept)
+	}
 }
 
 func TestRunLimitDefaultIs20(t *testing.T) {

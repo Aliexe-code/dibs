@@ -33,6 +33,7 @@ type Query struct {
 type Result struct {
 	Candidates []check.Report        `json:"candidates"` // kept issues, sorted, at most Limit
 	Scanned    int                   `json:"scanned"`    // issues evaluated
+	Kept       int                   `json:"kept"`       // issues that passed the filter, before Limit
 	Rejected   map[check.Verdict]int `json:"rejected"`   // count of evaluated issues dropped, by verdict
 	Errors     int                   `json:"errors"`     // issues skipped because fetching their details failed
 }
@@ -190,6 +191,7 @@ func Run(ctx context.Context, c *github.Client, q Query, now time.Time) (Result,
 		return a.Number < b.Number
 	})
 
+	result.Kept = len(result.Candidates)
 	limit := q.Limit
 	if limit <= 0 {
 		limit = 20
