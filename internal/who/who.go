@@ -13,10 +13,10 @@ import (
 	"regexp"
 	"sort"
 	"strings"
-	"sync"
 	"time"
 
 	"github.com/Aliexe-code/dibs/internal/github"
+	"github.com/Aliexe-code/dibs/internal/par"
 )
 
 var repoFullName = regexp.MustCompile(`^[\w.-]+/[\w.-]+$`)
@@ -167,21 +167,6 @@ func Run(ctx context.Context, c *github.Client, repo, path string, now time.Time
 	return rep, nil
 }
 
-// forEachLimit runs fn(0..n-1) with at most limit calls in flight and waits
-// for all of them.
-func forEachLimit(n, limit int, fn func(i int)) {
-	sem := make(chan struct{}, limit)
-	var wg sync.WaitGroup
-	for i := range n {
-		wg.Go(func() {
-			sem <- struct{}{}
-			defer func() { <-sem }()
-			fn(i)
-		})
-	}
-	wg.Wait()
-}
-
 // countReviews traces the sampled commits to their merged PRs and credits
 // each non-author reviewer once per PR. It returns how many lookups failed.
 func countReviews(ctx context.Context, c *github.Client, repo string, sample []github.Commit,
@@ -191,7 +176,7 @@ func countReviews(ctx context.Context, c *github.Client, repo string, sample []g
 		err error
 	}
 	pulls := make([]pullsResult, len(sample))
-	forEachLimit(len(sample), concurrency, func(i int) {
+	par.ForEach(len(sample), concurrency, func(i int) {
 		pulls[i].prs, pulls[i].err = c.CommitPulls(ctx, repo, sample[i].SHA)
 	})
 
@@ -219,7 +204,7 @@ func countReviews(ctx context.Context, c *github.Client, repo string, sample []g
 		err     error
 	}
 	revResults := make([]reviewsResult, len(order))
-	forEachLimit(len(order), concurrency, func(i int) {
+	par.ForEach(len(order), concurrency, func(i int) {
 		revResults[i].reviews, revResults[i].err = c.Reviews(ctx, repo, order[i])
 	})
 
@@ -341,7 +326,7 @@ func fetchOwners(ctx context.Context, c *github.Client, repo, path string) ([]Ow
 		err   error
 	}
 	results := make([]result, len(files))
-	forEachLimit(len(files), concurrency, func(i int) {
+	par.ForEach(len(files), concurrency, func(i int) {
 		data, err := c.Contents(ctx, repo, files[i])
 		switch {
 		case errors.Is(err, github.ErrNotFound):
