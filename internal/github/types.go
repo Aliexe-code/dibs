@@ -145,10 +145,14 @@ type Review struct {
 // Commit is one commit from the list-commits endpoint. Author is nil when
 // GitHub cannot map the commit to an account.
 type Commit struct {
-	SHA    string `json:"sha"`
-	Author *User  `json:"author"`
+	SHA     string `json:"sha"`
+	Author  *User  `json:"author"`
+	Parents []struct {
+		SHA string `json:"sha"`
+	} `json:"parents"`
 	Commit struct {
-		Author struct {
+		Message string `json:"message"`
+		Author  struct {
 			Date time.Time `json:"date"`
 		} `json:"author"`
 	} `json:"commit"`
@@ -159,6 +163,10 @@ type PullRequest struct {
 	Number   int        `json:"number"`
 	User     User       `json:"user"`
 	MergedAt *time.Time `json:"merged_at"` // nil when not merged
+	Labels   []Label    `json:"labels"`
+	Head     struct {
+		SHA string `json:"sha"`
+	} `json:"head"`
 }
 
 // SearchResult is a page of issue search results.
@@ -242,17 +250,76 @@ func (c *Client) Contents(ctx context.Context, fullName, path string) ([]byte, e
 	return decoded, nil
 }
 
-// Commits returns the first page (up to 100) of commits touching path since
-// the given time.
+// Commits returns the first page (up to 100) of commits, newest first. An
+// empty path or a zero since omits that filter.
 func (c *Client) Commits(ctx context.Context, fullName, path string, since time.Time) ([]Commit, error) {
-	q := url.Values{
-		"path":     {path},
-		"since":    {since.Format(time.RFC3339)},
-		"per_page": {"100"},
+	q := url.Values{"per_page": {"100"}}
+	if path != "" {
+		q.Set("path", path)
+	}
+	if !since.IsZero() {
+		q.Set("since", since.Format(time.RFC3339))
 	}
 	var commits []Commit
 	err := c.Get(ctx, "repos/"+fullName+"/commits", q, &commits)
 	return commits, err
+}
+
+// RecentPulls returns the first page of pull requests in the given state
+// ("open", "closed" or "all"), most recently updated first, at most n of
+// them. n <= 0 or n > 100 means 100. Closed pull requests include unmerged
+// ones; check MergedAt.
+func (c *Client) RecentPulls(ctx context.Context, fullName, state string, n int) ([]PullRequest, error) {
+	if n <= 0 || n > 100 {
+		n = 100
+	}
+	q := url.Values{
+		"state":     {state},
+		"sort":      {"updated"},
+		"direction": {"desc"},
+		"per_page":  {strconv.Itoa(n)},
+	}
+	var prs []PullRequest
+	err := c.Get(ctx, "repos/"+fullName+"/pulls", q, &prs)
+	if len(prs) > n {
+		prs = prs[:n]
+	}
+	return prs, err
+}
+
+// CheckRunNames returns the names of the check runs on a commit (first 100).
+func (c *Client) CheckRunNames(ctx context.Context, fullName, sha string) ([]string, error) {
+	var resp struct {
+		CheckRuns []struct {
+			Name string `json:"name"`
+		} `json:"check_runs"`
+	}
+	q := url.Values{"per_page": {"100"}}
+	if err := c.Get(ctx, fmt.Sprintf("repos/%s/commits/%s/check-runs", fullName, sha), q, &resp); err != nil {
+		return nil, err
+	}
+	names := make([]string, len(resp.CheckRuns))
+	for i, cr := range resp.CheckRuns {
+		names[i] = cr.Name
+	}
+	return names, nil
+}
+
+// StatusContexts returns the contexts of the commit statuses on a commit.
+func (c *Client) StatusContexts(ctx context.Context, fullName, sha string) ([]string, error) {
+	var resp struct {
+		Statuses []struct {
+			Context string `json:"context"`
+		} `json:"statuses"`
+	}
+	if err := c.Get(ctx, fmt.Sprintf("repos/%s/commits/%s/status", fullName, sha), nil, &resp); err != nil {
+		return nil, err
+	}
+	ctxs := make([]string, len(resp.Statuses))
+	for i, s := range resp.Statuses {
+		ctxs[i] = s.Context
+	}
+	return ctxs, nil
 }
 
 // CommitPulls returns the pull requests associated with a commit.

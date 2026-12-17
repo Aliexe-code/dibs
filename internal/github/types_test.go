@@ -136,3 +136,156 @@ func TestUserIsBot(t *testing.T) {
 		}
 	}
 }
+
+func TestCommitsOmitsEmptyPathAndZeroSince(t *testing.T) {
+	c, _ := testClient(t, func(w http.ResponseWriter, r *http.Request) {
+		q := r.URL.Query()
+		if _, ok := q["path"]; ok {
+			t.Errorf("path param present: %v", q)
+		}
+		if _, ok := q["since"]; ok {
+			t.Errorf("since param present: %v", q)
+		}
+		if q.Get("per_page") != "100" {
+			t.Errorf("per_page = %q, want 100", q.Get("per_page"))
+		}
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(`[]`))
+	})
+	if _, err := c.Commits(context.Background(), "o/r", "", time.Time{}); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestCommitsKeepsPathWhenSinceZero(t *testing.T) {
+	c, _ := testClient(t, func(w http.ResponseWriter, r *http.Request) {
+		q := r.URL.Query()
+		if q.Get("path") != "a.go" {
+			t.Errorf("path = %q, want a.go", q.Get("path"))
+		}
+		if _, ok := q["since"]; ok {
+			t.Errorf("since param present: %v", q)
+		}
+		_, _ = w.Write([]byte(`[]`))
+	})
+	if _, err := c.Commits(context.Background(), "o/r", "a.go", time.Time{}); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestCommitsKeepsSinceWhenPathEmpty(t *testing.T) {
+	c, _ := testClient(t, func(w http.ResponseWriter, r *http.Request) {
+		q := r.URL.Query()
+		if _, ok := q["path"]; ok {
+			t.Errorf("path param present: %v", q)
+		}
+		if q.Get("since") != "2025-12-17T12:30:00Z" {
+			t.Errorf("since = %q", q.Get("since"))
+		}
+		_, _ = w.Write([]byte(`[]`))
+	})
+	if _, err := c.Commits(context.Background(), "o/r", "", time.Date(2025, 12, 17, 12, 30, 0, 0, time.UTC)); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestCommitDecodesMessageAndParents(t *testing.T) {
+	c, _ := testClient(t, func(w http.ResponseWriter, r *http.Request) {
+		_, _ = w.Write([]byte(`[{"sha":"m1","parents":[{"sha":"p1"},{"sha":"p2"}],"commit":{"message":"Merge branch 'x'\n\nbody","author":{"date":"2026-12-10T08:00:00Z"}}}]`))
+	})
+	commits, err := c.Commits(context.Background(), "o/r", "", time.Time{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(commits) != 1 || commits[0].Commit.Message != "Merge branch 'x'\n\nbody" || len(commits[0].Parents) != 2 {
+		t.Fatalf("commits = %+v", commits)
+	}
+}
+
+func TestRecentPulls(t *testing.T) {
+	c, _ := testClient(t, func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/repos/o/r/pulls" {
+			t.Errorf("path = %q", r.URL.Path)
+		}
+		q := r.URL.Query()
+		if q.Get("state") != "closed" || q.Get("sort") != "updated" || q.Get("direction") != "desc" || q.Get("per_page") != "3" {
+			t.Errorf("query = %v", q)
+		}
+		_, _ = w.Write([]byte(`[
+		 {"number":9,"merged_at":"2026-12-10T09:00:00Z","labels":[{"name":"lgtm"},{"name":"approved"}],"head":{"sha":"abc"}},
+		 {"number":8,"merged_at":null,"labels":[],"head":{"sha":"def"}},
+		 {"number":7,"merged_at":"2026-12-09T09:00:00Z","head":{"sha":"ghi"}},
+		 {"number":6,"merged_at":"2026-12-08T09:00:00Z","head":{"sha":"jkl"}}]`))
+	})
+	prs, err := c.RecentPulls(context.Background(), "o/r", "closed", 3)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(prs) != 3 {
+		t.Fatalf("len = %d, want 3 (capped at n): %+v", len(prs), prs)
+	}
+	if prs[0].Number != 9 || prs[0].Head.SHA != "abc" || len(prs[0].Labels) != 2 || prs[0].Labels[1].Name != "approved" || prs[0].MergedAt == nil {
+		t.Errorf("prs[0] = %+v", prs[0])
+	}
+	if prs[1].MergedAt != nil {
+		t.Errorf("prs[1] = %+v, want unmerged", prs[1])
+	}
+}
+
+func TestRecentPullsPerPageBounds(t *testing.T) {
+	for n, want := range map[int]string{0: "100", -1: "100", 500: "100", 1: "1"} {
+		c, _ := testClient(t, func(w http.ResponseWriter, r *http.Request) {
+			if got := r.URL.Query().Get("per_page"); got != want {
+				t.Errorf("n=%d: per_page = %q, want %q", n, got, want)
+			}
+			_, _ = w.Write([]byte(`[]`))
+		})
+		if _, err := c.RecentPulls(context.Background(), "o/r", "closed", n); err != nil {
+			t.Fatal(err)
+		}
+	}
+}
+
+func TestCheckRunNames(t *testing.T) {
+	c, _ := testClient(t, func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/repos/o/r/commits/abc/check-runs" || r.URL.Query().Get("per_page") != "100" {
+			t.Errorf("request = %q ?%s", r.URL.Path, r.URL.RawQuery)
+		}
+		_, _ = w.Write([]byte(`{"total_count":2,"check_runs":[{"name":"build"},{"name":"DCO"}]}`))
+	})
+	names, err := c.CheckRunNames(context.Background(), "o/r", "abc")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(names) != 2 || names[0] != "build" || names[1] != "DCO" {
+		t.Errorf("names = %v", names)
+	}
+}
+
+func TestStatusContexts(t *testing.T) {
+	c, _ := testClient(t, func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/repos/o/r/commits/abc/status" {
+			t.Errorf("path = %q", r.URL.Path)
+		}
+		_, _ = w.Write([]byte(`{"state":"success","statuses":[{"context":"tide"},{"context":"cla/google"}]}`))
+	})
+	ctxs, err := c.StatusContexts(context.Background(), "o/r", "abc")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(ctxs) != 2 || ctxs[0] != "tide" || ctxs[1] != "cla/google" {
+		t.Errorf("contexts = %v", ctxs)
+	}
+}
+
+func TestCheckRunNamesAndStatusContextsErrors(t *testing.T) {
+	c, _ := testClient(t, func(w http.ResponseWriter, r *http.Request) {
+		http.Error(w, `{"message":"Not Found"}`, http.StatusNotFound)
+	})
+	if _, err := c.CheckRunNames(context.Background(), "o/r", "abc"); !errors.Is(err, ErrNotFound) {
+		t.Errorf("CheckRunNames err = %v", err)
+	}
+	if _, err := c.StatusContexts(context.Background(), "o/r", "abc"); !errors.Is(err, ErrNotFound) {
+		t.Errorf("StatusContexts err = %v", err)
+	}
+}

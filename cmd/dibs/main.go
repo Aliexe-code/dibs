@@ -31,6 +31,8 @@ Commands:
   watch  <scope>...        Announce issues the moment they become free.
   who    [flags] <owner/repo> <path>
                            Who to ask or ping about a file or directory.
+  rules  [flags] <owner/repo>
+                           What do I have to do so my PR isn't blocked on process?
   version                  Print the version
 
 Run "dibs <command> -h" for command flags.
@@ -71,6 +73,8 @@ func run(ctx context.Context, args []string, stdout, stderr io.Writer) error {
 		return runWatch(ctx, rest, stdout, stderr)
 	case "who":
 		return runWho(ctx, rest, stdout, stderr)
+	case "rules":
+		return runRules(ctx, rest, stdout, stderr)
 	case "version", "--version", "-v":
 		fmt.Fprintln(stdout, "dibs", buildVersion())
 		return nil

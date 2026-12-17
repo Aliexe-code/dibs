@@ -141,13 +141,38 @@ Suggested reviewers: @ahrtr, @tjungblu
 Flags: `--days N` (look-back window for commits and reviews, default 365), `--prs N` (how many of
 the most recent commits to trace to merged PRs for reviews, default 20), `--json`.
 
+### `dibs rules [flags] <owner/repo | repo URL>`
+
+What do you have to do so your PR isn't blocked on process? Run it before writing code. It
+detects DCO sign-off, a CLA, Prow commands, commit-message style, the PR template, release
+notes and the changelog from the repo's contribution files, its recent commits and the checks
+and labels on its recent merged PRs. Each rule says what to **do** and shows its **evidence**.
+Rules are **required** when a machine enforces them (a bot check, a config file, a label) and
+**likely** when only docs or convention suggest them.
+
+```console
+$ dibs rules etcd-io/etcd
+etcd-io/etcd  ·  read first: CONTRIBUTING.md
+
+REQUIRED
+  dco           Sign off every commit (DCO)
+                do: git commit -s; fix old commits with git rebase --signoff <base>
+                evidence: check "DCO" on 9/10 recent merged PRs; 30/30 recent commits signed off
+LIKELY
+  commit-style  Prefix the subject with the area, e.g. "server: fix nil lease"
+                do: start the commit subject with the package or area you changed, then a colon: server: fix nil lease
+                evidence: 27/30 recent commit subjects start with an area prefix
+```
+
+Flags: `--prs N` (how many recent merged PRs to sample for checks and labels, default 10), `--json`.
+
 All commands accept `--json` for scripting.
 
 ## Roadmap
 
 - **v0.1**: `health`, `check`
 - **v0.2**: `find` (done — free issues across repos), `watch` (done — be first on new issues), `who` (done — who to ask about a file)
-- **v0.3**: `rules` (DCO/CLA/Prow detection), `mine` (your open PRs and who's waiting on whom), `flaky` (hunt flaky Go tests)
+- **v0.3**: `rules` (done — DCO/CLA/Prow detection), `mine` (your open PRs and who's waiting on whom), `flaky` (hunt flaky Go tests)
 - **Later**: TUI, local cache, CV export, project recommendations
 
 ## Contributing
