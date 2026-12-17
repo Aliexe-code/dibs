@@ -1,15 +1,15 @@
 // SPDX-License-Identifier: Apache-2.0
 
-// CodeOwners matching follows the subset of GitHub's CODEOWNERS rules
-// described in the who specification: gitignore-style patterns, last
-// matching line wins, and a pattern matching a parent directory matching
-// everything under it.
 package who
 
 import (
 	"regexp"
 	"strings"
 )
+
+// CodeOwners matching follows the subset of GitHub's CODEOWNERS rules:
+// gitignore-style patterns, last matching line wins, and a pattern matching
+// a parent directory matching everything under it.
 
 // CodeOwners returns the owners that apply to path under the GitHub CODEOWNERS
 // rules, and the pattern that matched ("" and nil if none matched).

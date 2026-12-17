@@ -21,16 +21,38 @@ import (
 
 var repoFullName = regexp.MustCompile(`^[\w.-]+/[\w.-]+$`)
 
+// Source values for Owner.Source.
+const (
+	SourceCodeOwners     = "CODEOWNERS"
+	SourceOwnersApprover = "OWNERS approver"
+	SourceOwnersReviewer = "OWNERS reviewer"
+)
+
+// Defaults for Options and the suggestion rule.
+const (
+	DefaultDays     = 365                 // default look-back window in days
+	DefaultPRSample = 20                  // default number of commits traced to PRs
+	SuggestWindow   = 90 * 24 * time.Hour // a suggested person must have been active this recently
+)
+
+const (
+	concurrency         = 4 // max concurrent API calls
+	reviewWeight        = 3 // score per review
+	ownerBonusPoints    = 5 // score bonus for CODEOWNERS owners and OWNERS approvers
+	reviewerBonusPoints = 2 // score bonus for OWNERS reviewers
+	maxSuggested        = 3
+)
+
 // Options controls the look-back window and review sampling for Run.
 type Options struct {
-	Days     int // look-back window for commits and reviews; <=0 means 365
-	PRSample int // how many of the most recent commits to trace to their merged PR for reviews; <=0 means 20
+	Days     int // look-back window for commits and reviews; <=0 means DefaultDays
+	PRSample int // how many of the most recent commits to trace to their merged PR for reviews; <=0 means DefaultPRSample
 }
 
 // Owner is someone declared as an owner of the path in a file in the repo.
 type Owner struct {
 	Name   string `json:"name"`           // "@user", "@org/team", or an email, exactly as written in the file
-	Source string `json:"source"`         // "CODEOWNERS", "OWNERS approver", "OWNERS reviewer"
+	Source string `json:"source"`         // one of the Source constants
 	File   string `json:"file"`           // path of the file it came from, e.g. ".github/CODEOWNERS" or "server/OWNERS"
 	Rule   string `json:"rule,omitempty"` // for CODEOWNERS: the matching pattern
 }
@@ -87,7 +109,7 @@ func Run(ctx context.Context, c *github.Client, repo, path string, now time.Time
 
 	days := opts.Days
 	if days <= 0 {
-		days = 365
+		days = DefaultDays
 	}
 	commits, err := c.Commits(ctx, repo, path, now.AddDate(0, 0, -days))
 	if err != nil {
@@ -120,93 +142,17 @@ func Run(ctx context.Context, c *github.Client, repo, path string, now time.Time
 		p.Commits++
 		touch(p, cm.Commit.Author.Date)
 	}
-	// Reviews: trace the most recent commits to their merged PRs.
+
 	prSample := opts.PRSample
 	if prSample <= 0 {
-		prSample = 20
+		prSample = DefaultPRSample
 	}
 	sample := commits
 	if len(sample) > prSample {
 		sample = sample[:prSample]
 	}
-	prFailures := 0
-	{
-		type pullsResult struct {
-			prs []github.PullRequest
-			err error
-		}
-		pulls := make([]pullsResult, len(sample))
-		sem := make(chan struct{}, 4)
-		var wg sync.WaitGroup
-		for i, cm := range sample {
-			wg.Go(func() {
-				sem <- struct{}{}
-				defer func() { <-sem }()
-				pulls[i].prs, pulls[i].err = c.CommitPulls(ctx, repo, cm.SHA)
-			})
-		}
-		wg.Wait()
-
-		merged := map[int]github.PullRequest{}
-		var order []int
-		for _, res := range pulls {
-			if res.err != nil {
-				prFailures++
-				continue
-			}
-			for _, pr := range res.prs {
-				if pr.Number == 0 || pr.MergedAt == nil {
-					continue
-				}
-				if _, dup := merged[pr.Number]; dup {
-					continue
-				}
-				merged[pr.Number] = pr
-				order = append(order, pr.Number)
-			}
-		}
-
-		type reviewsResult struct {
-			reviews []github.Review
-			err     error
-		}
-		revResults := make([]reviewsResult, len(order))
-		sem2 := make(chan struct{}, 4)
-		var wg2 sync.WaitGroup
-		for i, n := range order {
-			wg2.Go(func() {
-				sem2 <- struct{}{}
-				defer func() { <-sem2 }()
-				revResults[i].reviews, revResults[i].err = c.Reviews(ctx, repo, n)
-			})
-		}
-		wg2.Wait()
-
-		for i, n := range order {
-			if revResults[i].err != nil {
-				prFailures++
-				continue
-			}
-			pr := merged[n]
-			seenReviewer := map[string]bool{}
-			for _, rev := range revResults[i].reviews {
-				login := rev.User.Login
-				if login == "" || rev.User.IsBot() || strings.EqualFold(login, pr.User.Login) {
-					continue
-				}
-				p := ensurePerson(login)
-				touch(p, rev.SubmittedAt)
-				key := strings.ToLower(login)
-				if seenReviewer[key] {
-					continue
-				}
-				seenReviewer[key] = true
-				p.Reviews++
-			}
-		}
-	}
-	if prFailures > 0 {
-		rep.Notes = append(rep.Notes, fmt.Sprintf("%d PR lookups failed", prFailures))
+	if failures := countReviews(ctx, c, repo, sample, ensurePerson, touch); failures > 0 {
+		rep.Notes = append(rep.Notes, fmt.Sprintf("%d PR lookups failed; review counts may be incomplete", failures))
 	}
 
 	// People who are only declared as owners are included with zero counts.
@@ -216,21 +162,111 @@ func Run(ctx context.Context, c *github.Client, repo, path string, now time.Time
 			ensurePerson(o.Name[1:])
 		}
 	}
+	rep.People = rankPeople(people, rep.Owners)
+	rep.Suggested = suggest(rep.People, now)
+	return rep, nil
+}
+
+// forEachLimit runs fn(0..n-1) with at most limit calls in flight and waits
+// for all of them.
+func forEachLimit(n, limit int, fn func(i int)) {
+	sem := make(chan struct{}, limit)
+	var wg sync.WaitGroup
+	for i := range n {
+		wg.Go(func() {
+			sem <- struct{}{}
+			defer func() { <-sem }()
+			fn(i)
+		})
+	}
+	wg.Wait()
+}
+
+// countReviews traces the sampled commits to their merged PRs and credits
+// each non-author reviewer once per PR. It returns how many lookups failed.
+func countReviews(ctx context.Context, c *github.Client, repo string, sample []github.Commit,
+	ensure func(string) *Person, touch func(*Person, time.Time)) (failures int) {
+	type pullsResult struct {
+		prs []github.PullRequest
+		err error
+	}
+	pulls := make([]pullsResult, len(sample))
+	forEachLimit(len(sample), concurrency, func(i int) {
+		pulls[i].prs, pulls[i].err = c.CommitPulls(ctx, repo, sample[i].SHA)
+	})
+
+	merged := map[int]github.PullRequest{}
+	var order []int
+	for _, res := range pulls {
+		if res.err != nil {
+			failures++
+			continue
+		}
+		for _, pr := range res.prs {
+			if pr.Number == 0 || pr.MergedAt == nil {
+				continue
+			}
+			if _, dup := merged[pr.Number]; dup {
+				continue
+			}
+			merged[pr.Number] = pr
+			order = append(order, pr.Number)
+		}
+	}
+
+	type reviewsResult struct {
+		reviews []github.Review
+		err     error
+	}
+	revResults := make([]reviewsResult, len(order))
+	forEachLimit(len(order), concurrency, func(i int) {
+		revResults[i].reviews, revResults[i].err = c.Reviews(ctx, repo, order[i])
+	})
+
+	for i, n := range order {
+		if revResults[i].err != nil {
+			failures++
+			continue
+		}
+		pr := merged[n]
+		seenReviewer := map[string]bool{}
+		for _, rev := range revResults[i].reviews {
+			login := rev.User.Login
+			if login == "" || rev.User.IsBot() || strings.EqualFold(login, pr.User.Login) {
+				continue
+			}
+			p := ensure(login)
+			touch(p, rev.SubmittedAt)
+			key := strings.ToLower(login)
+			if seenReviewer[key] {
+				continue
+			}
+			seenReviewer[key] = true
+			p.Reviews++
+		}
+	}
+	return failures
+}
+
+// rankPeople assigns roles and scores from the declared owners and returns
+// the people sorted by Score desc, then LastActive desc, then Login.
+func rankPeople(people map[string]*Person, owners []Owner) []Person {
+	out := []Person{}
 	for _, p := range people {
 		roleSet := map[string]bool{}
 		ownerBonus, reviewerBonus := false, false
-		for _, o := range rep.Owners {
+		for _, o := range owners {
 			if !strings.EqualFold(o.Name, "@"+p.Login) {
 				continue
 			}
 			switch o.Source {
-			case "CODEOWNERS":
+			case SourceCodeOwners:
 				roleSet["owner"] = true
 				ownerBonus = true
-			case "OWNERS approver":
+			case SourceOwnersApprover:
 				roleSet["approver"] = true
 				ownerBonus = true
-			case "OWNERS reviewer":
+			case SourceOwnersReviewer:
 				roleSet["reviewer"] = true
 				reviewerBonus = true
 			}
@@ -239,17 +275,17 @@ func Run(ctx context.Context, c *github.Client, repo, path string, now time.Time
 			p.Roles = append(p.Roles, role)
 		}
 		sort.Strings(p.Roles)
-		p.Score = 3*p.Reviews + p.Commits
+		p.Score = reviewWeight*p.Reviews + p.Commits
 		if ownerBonus {
-			p.Score += 5
+			p.Score += ownerBonusPoints
 		}
 		if reviewerBonus {
-			p.Score += 2
+			p.Score += reviewerBonusPoints
 		}
-		rep.People = append(rep.People, *p)
+		out = append(out, *p)
 	}
-	sort.Slice(rep.People, func(i, j int) bool {
-		a, b := rep.People[i], rep.People[j]
+	sort.Slice(out, func(i, j int) bool {
+		a, b := out[i], out[j]
 		if a.Score != b.Score {
 			return a.Score > b.Score
 		}
@@ -258,15 +294,22 @@ func Run(ctx context.Context, c *github.Client, repo, path string, now time.Time
 		}
 		return a.Login < b.Login
 	})
-	for _, p := range rep.People {
-		if len(rep.Suggested) >= 3 {
+	return out
+}
+
+// suggest returns the logins of the top-ranked people active within
+// SuggestWindow of now, at most maxSuggested.
+func suggest(people []Person, now time.Time) []string {
+	out := []string{}
+	for _, p := range people {
+		if len(out) >= maxSuggested {
 			break
 		}
-		if !p.LastActive.IsZero() && now.Sub(p.LastActive) <= 90*24*time.Hour {
-			rep.Suggested = append(rep.Suggested, p.Login)
+		if !p.LastActive.IsZero() && now.Sub(p.LastActive) <= SuggestWindow {
+			out = append(out, p.Login)
 		}
 	}
-	return rep, nil
+	return out
 }
 
 // ownersEntry is one approver or reviewer named in an OWNERS file.
@@ -298,24 +341,17 @@ func fetchOwners(ctx context.Context, c *github.Client, repo, path string) ([]Ow
 		err   error
 	}
 	results := make([]result, len(files))
-	sem := make(chan struct{}, 4)
-	var wg sync.WaitGroup
-	for i, file := range files {
-		wg.Go(func() {
-			sem <- struct{}{}
-			defer func() { <-sem }()
-			data, err := c.Contents(ctx, repo, file)
-			switch {
-			case errors.Is(err, github.ErrNotFound):
-				// No OWNERS file here.
-			case err != nil:
-				results[i].err = err
-			default:
-				results[i].data, results[i].found = data, true
-			}
-		})
-	}
-	wg.Wait()
+	forEachLimit(len(files), concurrency, func(i int) {
+		data, err := c.Contents(ctx, repo, files[i])
+		switch {
+		case errors.Is(err, github.ErrNotFound):
+			// No OWNERS file here.
+		case err != nil:
+			results[i].err = err
+		default:
+			results[i].data, results[i].found = data, true
+		}
+	})
 
 	var owners []Owner
 	seen := map[string]bool{}
@@ -372,9 +408,9 @@ func parseOwners(data []byte) ownersFile {
 			if name == "" {
 				continue
 			}
-			source := "OWNERS approver"
+			source := SourceOwnersApprover
 			if section == "reviewers" {
-				source = "OWNERS reviewer"
+				source = SourceOwnersReviewer
 			}
 			out.entries = append(out.entries, ownersEntry{name: name, source: source})
 		case "options":
@@ -449,7 +485,7 @@ func fetchCodeOwners(ctx context.Context, c *github.Client, repo, path string) (
 		names, rule := CodeOwners(data, path)
 		var owners []Owner
 		for _, name := range names {
-			owners = append(owners, Owner{Name: name, Source: "CODEOWNERS", File: file, Rule: rule})
+			owners = append(owners, Owner{Name: name, Source: SourceCodeOwners, File: file, Rule: rule})
 		}
 		return owners, nil
 	}

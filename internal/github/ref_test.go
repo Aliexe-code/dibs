@@ -43,6 +43,7 @@ func TestParseFileRef(t *testing.T) {
 		{[]string{"https://github.com/o/r/tree/main/internal/freelist"}, "o/r", "internal/freelist"},
 		{[]string{"github.com/o/r/blob/v1.0/x.go"}, "o/r", "x.go"},
 		{[]string{"https://github.com/o/r/blob/main/a/b.go#L10"}, "o/r", "a/b.go"},
+		{[]string{"https://github.com/o/r/blob/main/docs/my%20file.md"}, "o/r", "docs/my file.md"},
 	}
 	for _, tt := range ok {
 		repo, path, err := ParseFileRef(tt.args)

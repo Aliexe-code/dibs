@@ -431,12 +431,12 @@ func TestRunReviewsLookupFailure(t *testing.T) {
 	}
 	found := false
 	for _, n := range rep.Notes {
-		if n == "1 PR lookups failed" {
+		if n == "1 PR lookups failed; review counts may be incomplete" {
 			found = true
 		}
 	}
 	if !found {
-		t.Errorf("Notes = %q, want %q", rep.Notes, "1 PR lookups failed")
+		t.Errorf("Notes = %q, want %q", rep.Notes, "1 PR lookups failed; review counts may be incomplete")
 	}
 	if carol := personByLogin(t, rep, "carol"); carol.Reviews != 1 {
 		t.Errorf("carol reviews = %d, want 1 (other PR still counted)", carol.Reviews)
@@ -464,12 +464,12 @@ func TestRunCommitPullsFailureNote(t *testing.T) {
 	}
 	found := false
 	for _, n := range rep.Notes {
-		if n == "1 PR lookups failed" {
+		if n == "1 PR lookups failed; review counts may be incomplete" {
 			found = true
 		}
 	}
 	if !found {
-		t.Errorf("Notes = %q, want %q", rep.Notes, "1 PR lookups failed")
+		t.Errorf("Notes = %q, want %q", rep.Notes, "1 PR lookups failed; review counts may be incomplete")
 	}
 }
 

@@ -283,7 +283,7 @@ func TestRunWhoNotesPrinted(t *testing.T) {
 	if err := run(context.Background(), []string{"who", "o/r", "internal/x.go"}, &out, &errOut); err != nil {
 		t.Fatalf("run(who): %v (stderr: %s)", err, errOut.String())
 	}
-	if !strings.Contains(out.String(), "note: 1 PR lookups failed") {
+	if !strings.Contains(out.String(), "note: 1 PR lookups failed; review counts may be incomplete") {
 		t.Errorf("output missing note:\n%s", out.String())
 	}
 }

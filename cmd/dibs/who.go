@@ -44,8 +44,8 @@ Flags:
 func runWho(ctx context.Context, args []string, stdout, stderr io.Writer) error {
 	fs := flag.NewFlagSet("who", flag.ContinueOnError)
 	fs.SetOutput(stderr)
-	days := fs.Int("days", 365, "look-back window in days for commits and reviews")
-	prs := fs.Int("prs", 20, "how many of the most recent commits to trace to merged PRs for reviews")
+	days := fs.Int("days", who.DefaultDays, "look-back window in days for commits and reviews")
+	prs := fs.Int("prs", who.DefaultPRSample, "how many of the most recent commits to trace to merged PRs for reviews")
 	asJSON := fs.Bool("json", false, "print JSON instead of a table")
 	fs.Usage = func() { fmt.Fprint(stderr, whoHelp); fs.PrintDefaults() }
 
@@ -76,7 +76,7 @@ func runWho(ctx context.Context, args []string, stdout, stderr io.Writer) error 
 	}
 	effectiveDays := *days
 	if effectiveDays <= 0 {
-		effectiveDays = 365
+		effectiveDays = who.DefaultDays
 	}
 	printWho(stdout, rep, now, effectiveDays)
 	return nil
@@ -120,7 +120,7 @@ func printWho(w io.Writer, rep who.Report, now time.Time, days int) {
 }
 
 func ownerDescription(o who.Owner) string {
-	if o.Source == "CODEOWNERS" {
+	if o.Source == who.SourceCodeOwners {
 		if o.Rule != "" {
 			return fmt.Sprintf("CODEOWNERS (%s: %s)", o.File, o.Rule)
 		}

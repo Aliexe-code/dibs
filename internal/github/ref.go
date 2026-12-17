@@ -4,6 +4,7 @@ package github
 
 import (
 	"fmt"
+	"net/url"
 	"regexp"
 	"strconv"
 	"strings"
@@ -62,6 +63,9 @@ func ParseFileRef(args []string) (repo, path string, err error) {
 		// Drop any query or fragment.
 		if i := strings.IndexAny(path, "?#"); i >= 0 {
 			path = path[:i]
+		}
+		if path, err = url.PathUnescape(path); err != nil {
+			return fail()
 		}
 	case 2:
 		repo, err = ParseRepo(args[0])
