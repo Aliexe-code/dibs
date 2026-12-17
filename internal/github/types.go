@@ -17,10 +17,56 @@ type User struct {
 	Type  string `json:"type"` // "User", "Bot", "Organization"
 }
 
-// IsBot reports whether the account is an automation account.
+// IsBot reports whether the account is an automation account. It returns
+// true when any of these hold (login comparisons are case-insensitive):
+//
+//   - u.Type is "Bot";
+//   - the login ends with "[bot]";
+//   - the last segment of the login, split on '-' and '_', is exactly
+//     "bot" or "robot";
+//   - the login ends with "bot" immediately followed by digits, with an
+//     optional single '-' or '_' between them;
+//   - the first segment of the login is exactly "bot" and there is more
+//     than one segment.
 func (u User) IsBot() bool {
-	return u.Type == "Bot" || strings.HasSuffix(u.Login, "[bot]") || strings.HasSuffix(u.Login, "-bot") ||
-		strings.HasSuffix(u.Login, "-robot")
+	if u.Type == "Bot" {
+		return true
+	}
+	login := strings.ToLower(u.Login)
+	if strings.HasSuffix(login, "[bot]") {
+		return true
+	}
+
+	// Login ends with "bot", optionally one '-' or '_', then digits.
+	end := len(login)
+	for end > 0 && login[end-1] >= '0' && login[end-1] <= '9' {
+		end--
+	}
+	if end < len(login) {
+		prefix := login[:end]
+		if n := len(prefix); n > 0 && (prefix[n-1] == '-' || prefix[n-1] == '_') {
+			prefix = prefix[:n-1]
+		}
+		if strings.HasSuffix(prefix, "bot") {
+			return true
+		}
+	}
+
+	// Split on '-' and '_', preserving empty segments.
+	var segments []string
+	start := 0
+	for i := 0; i < len(login); i++ {
+		if login[i] == '-' || login[i] == '_' {
+			segments = append(segments, login[start:i])
+			start = i + 1
+		}
+	}
+	segments = append(segments, login[start:])
+
+	if last := segments[len(segments)-1]; last == "bot" || last == "robot" {
+		return true
+	}
+	return len(segments) > 1 && segments[0] == "bot"
 }
 
 // Repo is the subset of repository metadata dibs uses.
