@@ -61,6 +61,7 @@ type Report struct {
 	State          string           `json:"state"`
 	Author         string           `json:"author"`
 	Labels         []string         `json:"labels"`
+	Comments       int              `json:"comments"` // total comment count on the issue
 	Created        time.Time        `json:"created"`
 	LastActivity   time.Time        `json:"last_activity"`
 	Verdict        Verdict          `json:"verdict"`
@@ -118,7 +119,7 @@ func Evaluate(repo string, issue github.Issue, timeline []github.TimelineEvent, 
 
 	r := Report{
 		Repo: repo, Number: issue.Number, Title: issue.Title, URL: issue.HTMLURL, State: issue.State,
-		Author: issue.User.Login, Created: issue.CreatedAt, LastActivity: issue.CreatedAt,
+		Author: issue.User.Login, Created: issue.CreatedAt, LastActivity: issue.CreatedAt, Comments: issue.Comments,
 		LinkedPRs: linkedPRs(timeline),
 	}
 	for _, l := range issue.Labels {

@@ -71,12 +71,32 @@ Is this issue free to work on? `<issue>` can be a URL, `owner/repo#123`, or `own
 | `TRACKING` | An umbrella issue: claim one specific sub-task |
 | `CLOSED` | Pick another issue |
 
-Both commands accept `--json` for scripting.
+### `dibs find [flags] <scope>...`
+
+List open, unassigned issues that are **actually free** across repos and orgs. Each `<scope>` is
+`owner/repo`, `org:owner`, or a bare `owner` (treated as `org:owner`). Issues with an open PR, a
+fresh claim, a merged fix, or that are tracking issues are hidden, using the same verdicts as
+`dibs check`. By default only `FREE` and `STALE-CLAIM` issues are shown (`--free-only` hides
+`STALE-CLAIM` too).
+
+```console
+$ dibs find etcd-io/bbolt etcd-io --label "help wanted" --label "good first issue" --days 60 --limit 15
+VERDICT      ISSUE             ACTIVE   COMMENTS  TITLE
+FREE         etcd-io/bbolt#42  3d ago   0         db: Open accepts a file truncated below meta.Pgid
+  https://github.com/etcd-io/bbolt/issues/42
+scanned 23 issues · kept 5 · dropped: HAS-OPEN-PR 9, CLAIMED 6, TRACKING 3 · errors 0
+```
+
+Flags: `--label` (repeatable, OR-ed), `--text` (extra search terms), `--days N` (only issues
+updated in the last N days), `--limit N` (default 20), `--stale-days N` (default 21),
+`--free-only`, `--json`.
+
+All commands accept `--json` for scripting.
 
 ## Roadmap
 
 - **v0.1**: `health`, `check`
-- **v0.2**: `find` (free issues across repos), `watch` (be first on new issues), `who` (who to ask about a file)
+- **v0.2**: `find` (done — free issues across repos), `watch` (be first on new issues), `who` (who to ask about a file)
 - **v0.3**: `rules` (DCO/CLA/Prow detection), `mine` (your open PRs and who's waiting on whom), `flaky` (hunt flaky Go tests)
 - **Later**: TUI, local cache, CV export, project recommendations
 
