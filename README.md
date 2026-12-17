@@ -114,12 +114,39 @@ plus `--interval` (default 10m, minimum 1m), `--once`, `--all`, `--notify` (desk
 notification per new issue), `--state PATH` (default: a per-query file under the user cache
 directory), and `--json` (one JSON object per new issue).
 
+### `dibs who [flags] <owner/repo> <path>`
+
+Who should you ask, or ping for review, about a file or directory? It combines the **declared
+owners** of the path — CODEOWNERS, plus OWNERS `approvers:` and `reviewers:` walking up from the
+path — with the people actually active on it: recent committers and reviewers of merged PRs that
+touched it. People are scored by reviews and commits, with a bonus for declared owners, and up to
+three people active in the last 90 days are suggested as reviewers.
+
+`<path>` can also be given as a single GitHub blob/tree URL.
+
+```console
+$ dibs who etcd-io/bbolt internal/freelist
+etcd-io/bbolt  internal/freelist
+
+Owners
+  @ahrtr  CODEOWNERS (.github/CODEOWNERS: /internal/)
+
+People active on this path (last 365d)
+  LOGIN   SCORE  REVIEWS  COMMITS  LAST ACTIVE  ROLES
+  ahrtr   23     4        6        2d ago       owner
+
+Suggested reviewers: @ahrtr, @tjungblu
+```
+
+Flags: `--days N` (look-back window for commits and reviews, default 365), `--prs N` (how many of
+the most recent commits to trace to merged PRs for reviews, default 20), `--json`.
+
 All commands accept `--json` for scripting.
 
 ## Roadmap
 
 - **v0.1**: `health`, `check`
-- **v0.2**: `find` (done — free issues across repos), `watch` (done — be first on new issues), `who` (who to ask about a file)
+- **v0.2**: `find` (done — free issues across repos), `watch` (done — be first on new issues), `who` (done — who to ask about a file)
 - **v0.3**: `rules` (DCO/CLA/Prow detection), `mine` (your open PRs and who's waiting on whom), `flaky` (hunt flaky Go tests)
 - **Later**: TUI, local cache, CV export, project recommendations
 
