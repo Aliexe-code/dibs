@@ -65,8 +65,8 @@ func renderScope(scope string) (string, error) {
 	}
 }
 
-// repoFromIssue extracts "owner/repo" from an issue's html_url.
-func repoFromIssue(htmlURL string) (string, error) {
+// RepoFromIssue extracts "owner/repo" from an issue's or pull request's html_url.
+func RepoFromIssue(htmlURL string) (string, error) {
 	u, err := url.Parse(htmlURL)
 	if err != nil {
 		return "", err
@@ -133,7 +133,7 @@ func Run(ctx context.Context, c *github.Client, q Query, now time.Time) (Result,
 		wg.Go(func() {
 			sem <- struct{}{}
 			defer func() { <-sem }()
-			repo, err := repoFromIssue(iss.HTMLURL)
+			repo, err := RepoFromIssue(iss.HTMLURL)
 			if err != nil {
 				failed[i] = true
 				return

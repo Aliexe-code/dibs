@@ -121,6 +121,8 @@ func TestUserIsBot(t *testing.T) {
 		{User{Login: "bot_deploy"}, true},
 		{User{Login: "dependabot[bot]"}, true},
 		{User{Login: "x", Type: "Bot"}, true},
+		{User{Login: "CLAassistant", Type: "User"}, true},
+		{User{Login: "codecov-commenter"}, true},
 		{User{Login: "talbot"}, false},
 		{User{Login: "abbott"}, false},
 		{User{Login: "roboto"}, false},
@@ -287,5 +289,182 @@ func TestCheckRunNamesAndStatusContextsErrors(t *testing.T) {
 	}
 	if _, err := c.StatusContexts(context.Background(), "o/r", "abc"); !errors.Is(err, ErrNotFound) {
 		t.Errorf("StatusContexts err = %v", err)
+	}
+}
+
+func TestMe(t *testing.T) {
+	c, _ := testClient(t, func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/user" {
+			t.Errorf("path = %q", r.URL.Path)
+		}
+		_, _ = w.Write([]byte(`{"login":"alice","type":"User"}`))
+	})
+	u, err := c.Me(context.Background())
+	if err != nil || u.Login != "alice" {
+		t.Fatalf("Me = %+v, %v", u, err)
+	}
+}
+
+func TestMeError(t *testing.T) {
+	c, _ := testClient(t, func(w http.ResponseWriter, r *http.Request) {
+		http.Error(w, `{"message":"Requires authentication"}`, http.StatusUnauthorized)
+	})
+	if _, err := c.Me(context.Background()); err == nil {
+		t.Fatal("Me succeeded, want error")
+	}
+}
+
+func TestPullRequestDecodesDetails(t *testing.T) {
+	c, _ := testClient(t, func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/repos/o/r/pulls/7" {
+			t.Errorf("path = %q", r.URL.Path)
+		}
+		_, _ = w.Write([]byte(`{"number":7,"user":{"login":"alice","type":"User"},"draft":true,"mergeable_state":"dirty",
+			"created_at":"2026-12-01T10:00:00Z","head":{"sha":"abc"},
+			"requested_reviewers":[{"login":"bob","type":"User"}],
+			"requested_teams":[{"slug":"maintainers"}]}`))
+	})
+	pr, err := c.PullRequest(context.Background(), "o/r", 7)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !pr.Draft || pr.MergeableState != "dirty" || pr.Head.SHA != "abc" || pr.User.Login != "alice" {
+		t.Errorf("pr = %+v", pr)
+	}
+	if !pr.CreatedAt.Equal(time.Date(2026, 12, 1, 10, 0, 0, 0, time.UTC)) {
+		t.Errorf("CreatedAt = %v", pr.CreatedAt)
+	}
+	if len(pr.RequestedReviewers) != 1 || pr.RequestedReviewers[0].Login != "bob" ||
+		len(pr.RequestedTeams) != 1 || pr.RequestedTeams[0].Slug != "maintainers" {
+		t.Errorf("requested = %+v / %+v", pr.RequestedReviewers, pr.RequestedTeams)
+	}
+}
+
+func TestPullRequestNotFound(t *testing.T) {
+	c, _ := testClient(t, func(w http.ResponseWriter, r *http.Request) {
+		http.Error(w, `{"message":"Not Found"}`, http.StatusNotFound)
+	})
+	if _, err := c.PullRequest(context.Background(), "o/r", 7); !errors.Is(err, ErrNotFound) {
+		t.Errorf("err = %v", err)
+	}
+}
+
+// pagesHandler serves n pages of one-element arrays, linking each to the next.
+func pagesHandler(t *testing.T, wantPath string, n int, item string, hits *int) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != wantPath {
+			t.Errorf("path = %q, want %q", r.URL.Path, wantPath)
+		}
+		*hits++
+		if *hits < n+5 { // always advertise a next page; the client must stop by itself
+			w.Header().Set("Link", `<http://`+r.Host+r.URL.Path+`?page=`+"x"+`>; rel="next"`)
+		}
+		_, _ = w.Write([]byte(`[` + item + `]`))
+	}
+}
+
+func TestReviewCommentsPagesUpToTen(t *testing.T) {
+	hits := 0
+	c, _ := testClient(t, pagesHandler(t, "/repos/o/r/pulls/7/comments", 10, `{"user":{"login":"bob"},"created_at":"2026-12-02T00:00:00Z"}`, &hits))
+	got, err := c.ReviewComments(context.Background(), "o/r", 7)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if hits != 10 || len(got) != 10 || got[0].User.Login != "bob" || got[0].CreatedAt.IsZero() {
+		t.Errorf("hits=%d len=%d got[0]=%+v", hits, len(got), got[0])
+	}
+}
+
+func TestPullCommitsPagesUpToThree(t *testing.T) {
+	hits := 0
+	item := `{"sha":"s","author":null,"commit":{"committer":{"date":"2026-12-03T00:00:00Z"}}}`
+	c, _ := testClient(t, pagesHandler(t, "/repos/o/r/pulls/7/commits", 3, item, &hits))
+	got, err := c.PullCommits(context.Background(), "o/r", 7)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if hits != 3 || len(got) != 3 || got[0].Author != nil ||
+		!got[0].Commit.Committer.Date.Equal(time.Date(2026, 12, 3, 0, 0, 0, 0, time.UTC)) {
+		t.Errorf("hits=%d len=%d got[0]=%+v", hits, len(got), got[0])
+	}
+}
+
+func TestCheckRunStates(t *testing.T) {
+	c, _ := testClient(t, func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/repos/o/r/commits/abc/check-runs" || r.URL.Query().Get("per_page") != "100" {
+			t.Errorf("request = %q ?%s", r.URL.Path, r.URL.RawQuery)
+		}
+		_, _ = w.Write([]byte(`{"check_runs":[
+			{"name":"queued","status":"queued","conclusion":null},
+			{"name":"running","status":"in_progress","conclusion":null},
+			{"name":"ok","status":"completed","conclusion":"success"},
+			{"name":"neutral","status":"completed","conclusion":"neutral"},
+			{"name":"skipped","status":"completed","conclusion":"skipped"},
+			{"name":"failure","status":"completed","conclusion":"failure"},
+			{"name":"timed_out","status":"completed","conclusion":"timed_out"},
+			{"name":"cancelled","status":"completed","conclusion":"cancelled"},
+			{"name":"action_required","status":"completed","conclusion":"action_required"},
+			{"name":"startup_failure","status":"completed","conclusion":"startup_failure"}]}`))
+	})
+	got, err := c.CheckRunStates(context.Background(), "o/r", "abc")
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := map[string]string{
+		"queued": "pending", "running": "pending",
+		"ok": "pass", "neutral": "pass", "skipped": "pass",
+		"failure": "fail", "timed_out": "fail", "cancelled": "fail",
+		"action_required": "fail", "startup_failure": "fail",
+	}
+	if len(got) != len(want) {
+		t.Fatalf("got %d states, want %d: %+v", len(got), len(want), got)
+	}
+	for _, s := range got {
+		if want[s.Name] != s.State {
+			t.Errorf("%s = %q, want %q", s.Name, s.State, want[s.Name])
+		}
+	}
+}
+
+func TestStatusStates(t *testing.T) {
+	c, _ := testClient(t, func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/repos/o/r/commits/abc/status" {
+			t.Errorf("path = %q", r.URL.Path)
+		}
+		_, _ = w.Write([]byte(`{"statuses":[
+			{"context":"a","state":"success"},{"context":"b","state":"failure"},
+			{"context":"c","state":"error"},{"context":"d","state":"pending"}]}`))
+	})
+	got, err := c.StatusStates(context.Background(), "o/r", "abc")
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := []CheckState{{"a", "pass"}, {"b", "fail"}, {"c", "fail"}, {"d", "pending"}}
+	if len(got) != len(want) {
+		t.Fatalf("got %+v", got)
+	}
+	for i := range want {
+		if got[i] != want[i] {
+			t.Errorf("got[%d] = %+v, want %+v", i, got[i], want[i])
+		}
+	}
+}
+
+func TestStateMethodsErrors(t *testing.T) {
+	c, _ := testClient(t, func(w http.ResponseWriter, r *http.Request) {
+		http.Error(w, `{"message":"Not Found"}`, http.StatusNotFound)
+	})
+	ctx := context.Background()
+	if _, err := c.CheckRunStates(ctx, "o/r", "abc"); !errors.Is(err, ErrNotFound) {
+		t.Errorf("CheckRunStates err = %v", err)
+	}
+	if _, err := c.StatusStates(ctx, "o/r", "abc"); !errors.Is(err, ErrNotFound) {
+		t.Errorf("StatusStates err = %v", err)
+	}
+	if _, err := c.ReviewComments(ctx, "o/r", 1); !errors.Is(err, ErrNotFound) {
+		t.Errorf("ReviewComments err = %v", err)
+	}
+	if _, err := c.PullCommits(ctx, "o/r", 1); !errors.Is(err, ErrNotFound) {
+		t.Errorf("PullCommits err = %v", err)
 	}
 }

@@ -18,11 +18,19 @@ type User struct {
 	Type  string `json:"type"` // "User", "Bot", "Organization"
 }
 
+// knownBots are bot accounts registered as ordinary users whose logins the
+// naming rules below cannot recognise.
+var knownBots = map[string]bool{
+	"claassistant":      true,
+	"codecov-commenter": true,
+	"coveralls":         true,
+}
+
 // IsBot reports whether the account is an automation account. It returns
 // true when any of these hold (login comparisons are case-insensitive):
 //
 //   - u.Type is "Bot";
-//   - the login ends with "[bot]";
+//   - the login ends with "[bot]" or is one of knownBots;
 //   - the last segment of the login, split on '-' and '_', is exactly
 //     "bot" or "robot";
 //   - the login ends with "bot" immediately followed by digits, with an
@@ -34,7 +42,7 @@ func (u User) IsBot() bool {
 		return true
 	}
 	login := strings.ToLower(u.Login)
-	if strings.HasSuffix(login, "[bot]") {
+	if strings.HasSuffix(login, "[bot]") || knownBots[login] {
 		return true
 	}
 
@@ -167,6 +175,48 @@ type PullRequest struct {
 	Head     struct {
 		SHA string `json:"sha"`
 	} `json:"head"`
+
+	// Details below are filled by Client.PullRequest, not by the list endpoints.
+	Draft              bool      `json:"draft"`
+	MergeableState     string    `json:"mergeable_state"`
+	RequestedReviewers []User    `json:"requested_reviewers"`
+	RequestedTeams     []Team    `json:"requested_teams"`
+	CreatedAt          time.Time `json:"created_at"`
+}
+
+// Team is a team a review was requested from.
+type Team struct {
+	Slug string `json:"slug"`
+}
+
+// ReviewComment is an inline comment on a pull request diff.
+type ReviewComment struct {
+	User      User      `json:"user"`
+	CreatedAt time.Time `json:"created_at"`
+}
+
+// PullCommit is one commit of a pull request. Author is nil when GitHub
+// cannot map the commit to an account.
+type PullCommit struct {
+	Author *User `json:"author"`
+	Commit struct {
+		Committer struct {
+			Date time.Time `json:"date"`
+		} `json:"committer"`
+	} `json:"commit"`
+}
+
+// Check states reported by CheckRunStates and StatusStates.
+const (
+	CheckPass    = "pass"
+	CheckFail    = "fail"
+	CheckPending = "pending"
+)
+
+// CheckState is the name and state (CheckPass, CheckFail or CheckPending) of one check.
+type CheckState struct {
+	Name  string
+	State string
 }
 
 // SearchResult is a page of issue search results.
@@ -287,39 +337,90 @@ func (c *Client) RecentPulls(ctx context.Context, fullName, state string, n int)
 	return prs, err
 }
 
-// CheckRunNames returns the names of the check runs on a commit (first 100).
-func (c *Client) CheckRunNames(ctx context.Context, fullName, sha string) ([]string, error) {
+// CheckRunStates returns the check runs on a commit (first 100) with their
+// state. A run that has not completed is pending; failure, timed_out,
+// cancelled, action_required and startup_failure conclusions are failures;
+// anything else passes.
+func (c *Client) CheckRunStates(ctx context.Context, fullName, sha string) ([]CheckState, error) {
 	var resp struct {
 		CheckRuns []struct {
-			Name string `json:"name"`
+			Name       string `json:"name"`
+			Status     string `json:"status"`
+			Conclusion string `json:"conclusion"`
 		} `json:"check_runs"`
 	}
 	q := url.Values{"per_page": {"100"}}
 	if err := c.Get(ctx, fmt.Sprintf("repos/%s/commits/%s/check-runs", fullName, sha), q, &resp); err != nil {
 		return nil, err
 	}
-	names := make([]string, len(resp.CheckRuns))
+	out := make([]CheckState, len(resp.CheckRuns))
 	for i, cr := range resp.CheckRuns {
-		names[i] = cr.Name
+		state := CheckPass
+		switch {
+		case cr.Status != "completed":
+			state = CheckPending
+		case failedConclusions[cr.Conclusion]:
+			state = CheckFail
+		}
+		out[i] = CheckState{Name: cr.Name, State: state}
 	}
-	return names, nil
+	return out, nil
 }
 
-// StatusContexts returns the contexts of the commit statuses on a commit.
-func (c *Client) StatusContexts(ctx context.Context, fullName, sha string) ([]string, error) {
+var failedConclusions = map[string]bool{
+	"failure": true, "timed_out": true, "cancelled": true, "action_required": true, "startup_failure": true,
+}
+
+// CheckRunNames returns the names of the check runs on a commit (first 100).
+func (c *Client) CheckRunNames(ctx context.Context, fullName, sha string) ([]string, error) {
+	states, err := c.CheckRunStates(ctx, fullName, sha)
+	if err != nil {
+		return nil, err
+	}
+	return checkNames(states), nil
+}
+
+// StatusStates returns the commit statuses on a commit with their state:
+// failure and error fail, pending is pending, success passes.
+func (c *Client) StatusStates(ctx context.Context, fullName, sha string) ([]CheckState, error) {
 	var resp struct {
 		Statuses []struct {
 			Context string `json:"context"`
+			State   string `json:"state"`
 		} `json:"statuses"`
 	}
 	if err := c.Get(ctx, fmt.Sprintf("repos/%s/commits/%s/status", fullName, sha), nil, &resp); err != nil {
 		return nil, err
 	}
-	ctxs := make([]string, len(resp.Statuses))
+	out := make([]CheckState, len(resp.Statuses))
 	for i, s := range resp.Statuses {
-		ctxs[i] = s.Context
+		state := CheckPass
+		switch s.State {
+		case "failure", "error":
+			state = CheckFail
+		case "pending":
+			state = CheckPending
+		}
+		out[i] = CheckState{Name: s.Context, State: state}
 	}
-	return ctxs, nil
+	return out, nil
+}
+
+// StatusContexts returns the contexts of the commit statuses on a commit.
+func (c *Client) StatusContexts(ctx context.Context, fullName, sha string) ([]string, error) {
+	states, err := c.StatusStates(ctx, fullName, sha)
+	if err != nil {
+		return nil, err
+	}
+	return checkNames(states), nil
+}
+
+func checkNames(states []CheckState) []string {
+	names := make([]string, len(states))
+	for i, s := range states {
+		names[i] = s.Name
+	}
+	return names
 }
 
 // CommitPulls returns the pull requests associated with a commit.
@@ -327,4 +428,29 @@ func (c *Client) CommitPulls(ctx context.Context, fullName, sha string) ([]PullR
 	var prs []PullRequest
 	err := c.Get(ctx, fmt.Sprintf("repos/%s/commits/%s/pulls", fullName, sha), nil, &prs)
 	return prs, err
+}
+
+// Me returns the authenticated user.
+func (c *Client) Me(ctx context.Context) (User, error) {
+	var u User
+	err := c.Get(ctx, "user", nil, &u)
+	return u, err
+}
+
+// PullRequest fetches one pull request with its details (draft flag,
+// mergeable state, requested reviewers).
+func (c *Client) PullRequest(ctx context.Context, fullName string, number int) (PullRequest, error) {
+	var pr PullRequest
+	err := c.Get(ctx, fmt.Sprintf("repos/%s/pulls/%d", fullName, number), nil, &pr)
+	return pr, err
+}
+
+// ReviewComments returns all inline review comments on a pull request (up to 10 pages).
+func (c *Client) ReviewComments(ctx context.Context, fullName string, number int) ([]ReviewComment, error) {
+	return GetAll[ReviewComment](ctx, c, fmt.Sprintf("repos/%s/pulls/%d/comments", fullName, number), nil, 10)
+}
+
+// PullCommits returns the commits of a pull request (up to 3 pages).
+func (c *Client) PullCommits(ctx context.Context, fullName string, number int) ([]PullCommit, error) {
+	return GetAll[PullCommit](ctx, c, fmt.Sprintf("repos/%s/pulls/%d/commits", fullName, number), nil, 3)
 }

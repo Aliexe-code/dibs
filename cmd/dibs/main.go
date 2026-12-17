@@ -33,6 +33,7 @@ Commands:
                            Who to ask or ping about a file or directory.
   rules  [flags] <owner/repo>
                            What do I have to do so my PR isn't blocked on process?
+  mine   [flags]           Where are my open PRs stuck, and who are they waiting on?
   version                  Print the version
 
 Run "dibs <command> -h" for command flags.
@@ -75,6 +76,8 @@ func run(ctx context.Context, args []string, stdout, stderr io.Writer) error {
 		return runWho(ctx, rest, stdout, stderr)
 	case "rules":
 		return runRules(ctx, rest, stdout, stderr)
+	case "mine":
+		return runMine(ctx, rest, stdout, stderr)
 	case "version", "--version", "-v":
 		fmt.Fprintln(stdout, "dibs", buildVersion())
 		return nil
