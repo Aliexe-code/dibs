@@ -107,6 +107,8 @@ watching 1 scope(s) every 10m0s Â· state ~/.cache/dibs/watch-0123456789ab.json Â
   https://github.com/etcd-io/bbolt/issues/42
 ```
 
+Each announcement starts with the issue's last activity time, like `find`'s ACTIVE column.
+
 Flags: the shared find flags (`--label`, `--text`, `--days`, `--stale-days`, `--free-only`),
 plus `--interval` (default 10m, minimum 1m), `--once`, `--all`, `--notify` (desktop
 notification per new issue), `--state PATH` (default: a per-query file under the user cache

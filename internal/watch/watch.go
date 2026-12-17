@@ -36,7 +36,8 @@ type state struct {
 }
 
 // Run polls q until Polls is reached or ctx is cancelled, calling emit for
-// every newly-free issue, in find's order.
+// every newly-free issue, in find's order. It overrides q.Limit with 100 so
+// issues don't flicker in and out of the result because of truncation.
 func Run(ctx context.Context, c *github.Client, q find.Query, opts Options, emit func(check.Report)) error {
 	nowFn := opts.Now
 	if nowFn == nil {
