@@ -29,6 +29,10 @@ VERDICT  HAS-OPEN-PR
 go install github.com/Aliexe-code/dibs/cmd/dibs@latest
 ```
 
+Or download a prebuilt binary for Linux, macOS or Windows (amd64/arm64) from the
+[releases page](https://github.com/Aliexe-code/dibs/releases), and check it
+against `checksums.txt`.
+
 ## Authentication
 
 `dibs` uses the first of: `$GITHUB_TOKEN`, `$GH_TOKEN`, or the token of a logged-in

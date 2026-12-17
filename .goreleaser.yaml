@@ -1,0 +1,39 @@
+# Release config for GoReleaser v2. The release workflow always builds with
+# the copy of this file on main, so older tags can be rebuilt too.
+version: 2
+
+project_name: dibs
+
+builds:
+  - main: ./cmd/dibs
+    binary: dibs
+    env:
+      - CGO_ENABLED=0
+    flags:
+      - -trimpath
+    ldflags:
+      - -s -w -X main.version={{ .Tag }}
+    goos: [linux, darwin, windows]
+    goarch: [amd64, arm64]
+
+archives:
+  - name_template: "{{ .ProjectName }}_{{ .Version }}_{{ .Os }}_{{ .Arch }}"
+    formats: [tar.gz]
+    format_overrides:
+      - goos: windows
+        formats: [zip]
+    files:
+      - LICENSE
+      - README.md
+
+checksum:
+  name_template: checksums.txt
+
+changelog:
+  use: github-native
+
+release:
+  # Release notes are written by hand; never overwrite them, only attach
+  # the binaries. Re-running for a tag replaces its old binaries.
+  mode: keep-existing
+  replace_existing_artifacts: true

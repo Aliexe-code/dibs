@@ -4,3 +4,4 @@
 *.out
 coverage.*
 PROGRESS.md
+dist/
