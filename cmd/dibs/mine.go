@@ -70,9 +70,9 @@ func printMine(w io.Writer, rep mine.Report, now time.Time) {
 	var onYou, waiting, unknown []mine.PR
 	for _, p := range rep.Mine {
 		switch p.Status.On {
-		case "you":
+		case mine.OnYou:
 			onYou = append(onYou, p)
-		case "unknown":
+		case mine.OnUnknown:
 			unknown = append(unknown, p)
 		default:
 			waiting = append(waiting, p)
@@ -101,11 +101,11 @@ func printMine(w io.Writer, rep mine.Report, now time.Time) {
 		}
 		row(p, last)
 	}
-	for _, p := range unknown {
-		row(p, "")
-	}
 	for _, r := range rep.ReviewRequested {
 		fmt.Fprintf(tw, "  %s#%d\t%s\tby @%s\tupdated %s\n", r.Repo, r.Number, mineTitle(r.Title), r.Author, ago(now, r.Updated))
+	}
+	for _, p := range unknown {
+		row(p, "")
 	}
 	tw.Flush()
 	lines := strings.Split(strings.TrimRight(buf.String(), "\n"), "\n")
@@ -123,11 +123,11 @@ func printMine(w io.Writer, rep mine.Report, now time.Time) {
 	if len(waiting) > 0 {
 		section("WAITING ON OTHERS", len(waiting))
 	}
-	if len(unknown) > 0 {
-		section("COULD NOT INSPECT", len(unknown))
-	}
 	if len(rep.ReviewRequested) > 0 {
 		section("REVIEW REQUESTED FROM YOU", len(rep.ReviewRequested))
+	}
+	if len(unknown) > 0 {
+		section("COULD NOT INSPECT", len(unknown))
 	}
 	printNotes(w, rep.Notes)
 }

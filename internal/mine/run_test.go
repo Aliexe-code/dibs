@@ -379,10 +379,10 @@ func TestRunPerPRFailureBecomesUnknown(t *testing.T) {
 			unknown = p
 		}
 	}
-	if unknown.Status.On != "unknown" || !strings.HasPrefix(unknown.Status.Reason, "lookup failed: ") {
+	if unknown.Status.On != OnUnknown || !strings.HasPrefix(unknown.Status.Reason, "lookup failed: ") {
 		t.Errorf("status = %+v", unknown.Status)
 	}
-	if want := []string{"1 PRs could not be inspected"}; !reflect.DeepEqual(rep.Notes, want) {
+	if want := []string{"1 PR could not be inspected"}; !reflect.DeepEqual(rep.Notes, want) {
 		t.Errorf("notes = %q, want %q", rep.Notes, want)
 	}
 }
@@ -401,7 +401,7 @@ func TestRunEveryLookupFailureIsDetected(t *testing.T) {
 			f.own = []github.Issue{issue("o/r", 1, "t", "alice", ago(1))}
 		}
 		rep := run(t, f, Options{User: "alice"})
-		if rep.Mine[0].Status.On != "unknown" {
+		if rep.Mine[0].Status.On != OnUnknown {
 			t.Errorf("failing %q: status = %+v, want unknown", sub, rep.Mine[0].Status)
 		}
 	}
@@ -410,7 +410,7 @@ func TestRunEveryLookupFailureIsDetected(t *testing.T) {
 func TestRunUnparseableURLIsUnknown(t *testing.T) {
 	f := &fakeGitHub{own: []github.Issue{{Number: 1, Title: "t", HTMLURL: "https://example.com/"}}}
 	rep := run(t, f, Options{User: "alice"})
-	if rep.Mine[0].Status.On != "unknown" || rep.Notes[0] != "1 PRs could not be inspected" {
+	if rep.Mine[0].Status.On != OnUnknown || rep.Notes[0] != "1 PR could not be inspected" {
 		t.Errorf("report = %+v", rep)
 	}
 }
@@ -526,8 +526,49 @@ func TestRunNoteOrder(t *testing.T) {
 	f := &fakeGitHub{ownTotal: 9, askedStatus: 500}
 	f.own = []github.Issue{f.serve("o/r", 2, bad)}
 	rep := run(t, f, Options{User: "alice", Limit: 1})
-	if len(rep.Notes) != 3 || rep.Notes[0] != "showing 1 of 9 open PRs" || rep.Notes[1] != "1 PRs could not be inspected" ||
+	if len(rep.Notes) != 3 || rep.Notes[0] != "showing 1 of 9 open PRs" || rep.Notes[1] != "1 PR could not be inspected" ||
 		!strings.HasPrefix(rep.Notes[2], "review requests unavailable") {
 		t.Errorf("notes = %q", rep.Notes)
+	}
+}
+
+func TestRunReviewRequestWithUnparseableURLIsSkippedAndCounted(t *testing.T) {
+	f := &fakeGitHub{}
+	f.asked = []github.Issue{
+		issue("org/repo", 5, "ok", "bob", ago(2)),
+		{Number: 6, Title: "bad", HTMLURL: "https://example.com/"},
+	}
+	rep := run(t, f, Options{User: "alice"})
+	if len(rep.ReviewRequested) != 1 || rep.ReviewRequested[0].Number != 5 {
+		t.Errorf("review requested = %+v", rep.ReviewRequested)
+	}
+	if want := []string{"1 review request could not be read"}; !reflect.DeepEqual(rep.Notes, want) {
+		t.Errorf("notes = %q, want %q", rep.Notes, want)
+	}
+	f.asked = append(f.asked, github.Issue{Number: 7, HTMLURL: "nope"})
+	if rep := run(t, f, Options{User: "alice"}); !reflect.DeepEqual(rep.Notes, []string{"2 review requests could not be read"}) {
+		t.Errorf("notes = %q", rep.Notes)
+	}
+}
+
+func TestRunNotesPluralise(t *testing.T) {
+	f := &fakeGitHub{}
+	for i := 1; i <= 2; i++ {
+		d := newPR(i)
+		d.failPath = "reviews"
+		f.own = append(f.own, f.serve("o/r", i, d))
+	}
+	if rep := run(t, f, Options{User: "alice"}); !reflect.DeepEqual(rep.Notes, []string{"2 PRs could not be inspected"}) {
+		t.Errorf("notes = %q", rep.Notes)
+	}
+}
+
+func TestRunSkipsTideStatus(t *testing.T) {
+	d := newPR(1)
+	d.statuses = []map[string]any{{"context": "tide", "state": "failure"}}
+	f := &fakeGitHub{}
+	f.own = []github.Issue{f.serve("o/r", 1, d)}
+	if got := run(t, f, Options{User: "alice"}).Mine[0].Status; got.On != OnMaintainers {
+		t.Errorf("status = %+v, want tide ignored", got)
 	}
 }

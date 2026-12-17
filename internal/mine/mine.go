@@ -22,16 +22,10 @@ type Facts struct {
 	Draft              bool
 	MergeableState     string   // GitHub mergeable_state: "clean","dirty","blocked","behind","unstable","unknown",...
 	RequestedReviewers []string // "@login" for users, "@org/team" for teams
-	Checks             []Check
+	Checks             []github.CheckState
 	Reviews            []github.Review
 	Activity           []Activity // comments, inline review comments, commits
 	CreatedAt          time.Time
-}
-
-// Check is one CI check on the PR's head commit.
-type Check struct {
-	Name  string
-	State string // "pass" | "fail" | "pending"
 }
 
 // Activity is one comment, inline review comment or commit on the PR.
@@ -42,9 +36,20 @@ type Activity struct {
 	Kind  string // "comment" | "review-comment" | "commit"
 }
 
+// Side is whose turn it is.
+type Side string
+
+// The possible values of Status.On.
+const (
+	OnYou         Side = "you"
+	OnReviewers   Side = "reviewers"
+	OnMaintainers Side = "maintainers"
+	OnUnknown     Side = "unknown"
+)
+
 // Status says whose turn it is.
 type Status struct {
-	On     string    `json:"on"` // "you" | "reviewers" | "maintainers" | "unknown"
+	On     Side      `json:"on"`
 	Reason string    `json:"reason"`
 	Since  time.Time `json:"since"` // when the ball moved to the current side
 	Nudge  bool      `json:"nudge"` // On is reviewers or maintainers and now-Since >= NudgeAfter
@@ -65,11 +70,11 @@ const maxCINames = 3
 func Classify(f Facts, now time.Time) Status {
 	authorAt := authorActivity(f)
 	decisive := decisiveReviews(f)
-	reviewerSide := func(on, reason string, since time.Time) Status {
+	reviewerSide := func(on Side, reason string, since time.Time) Status {
 		return Status{On: on, Reason: reason, Since: since, Nudge: now.Sub(since) >= NudgeAfter}
 	}
 	you := func(reason string, since time.Time) Status {
-		return Status{On: "you", Reason: reason, Since: since}
+		return Status{On: OnYou, Reason: reason, Since: since}
 	}
 
 	// rule 1
@@ -77,7 +82,7 @@ func Classify(f Facts, now time.Time) Status {
 		return you("draft — mark it ready for review when done", authorAt)
 	}
 	// rule 2
-	if failed := checkNames(f.Checks, "fail"); len(failed) > 0 {
+	if failed := checkNames(f.Checks, github.CheckFail); len(failed) > 0 {
 		return you("CI failing: "+listWithMore(failed), authorAt)
 	}
 	// rule 3
@@ -116,16 +121,16 @@ func Classify(f Facts, now time.Time) Status {
 	}
 	if approvals > 0 {
 		reason := "approved — waiting to merge"
-		if len(checkNames(f.Checks, "pending")) > 0 {
+		if len(checkNames(f.Checks, github.CheckPending)) > 0 {
 			reason += "; CI pending"
 		}
-		return reviewerSide("maintainers", reason, approvedAt)
+		return reviewerSide(OnMaintainers, reason, approvedAt)
 	}
 	// rule 7
 	if len(f.RequestedReviewers) > 0 {
 		names := append([]string(nil), f.RequestedReviewers...)
 		sort.Strings(names)
-		return reviewerSide("reviewers", "review requested from "+strings.Join(names, ", "), authorAt)
+		return reviewerSide(OnReviewers, "review requested from "+strings.Join(names, ", "), authorAt)
 	}
 	// rule 8
 	reason := "waiting for a first review"
@@ -135,7 +140,7 @@ func Classify(f Facts, now time.Time) Status {
 			break
 		}
 	}
-	return reviewerSide("maintainers", reason, authorAt)
+	return reviewerSide(OnMaintainers, reason, authorAt)
 }
 
 // authorActivity is the latest turn the author took: their own activity and
@@ -212,7 +217,7 @@ func decisiveReviews(f Facts) []github.Review {
 }
 
 // checkNames returns the sorted names of the checks in the given state.
-func checkNames(checks []Check, state string) []string {
+func checkNames(checks []github.CheckState, state string) []string {
 	var names []string
 	for _, c := range checks {
 		if c.State == state {

@@ -191,6 +191,34 @@ func TestPrintMineUnknownSectionAndNotes(t *testing.T) {
 	}
 }
 
+func TestPrintMineSectionOrder(t *testing.T) {
+	now := time.Now()
+	you := mine.Status{On: mine.OnYou, Reason: "r", Since: now}
+	var buf bytes.Buffer
+	printMine(&buf, mine.Report{User: "alice",
+		Mine: []mine.PR{
+			{Repo: "o/r", Number: 1, Title: "t", Status: you},
+			{Repo: "o/r", Number: 2, Title: "t", Status: mine.Status{On: mine.OnMaintainers, Reason: "r", Since: now}},
+			{Repo: "o/r", Number: 3, Title: "t", Status: mine.Status{On: mine.OnUnknown, Reason: "lookup failed: x"}},
+		},
+		ReviewRequested: []mine.ReviewRequest{{Repo: "a/b", Number: 4, Title: "t", Author: "bob", Updated: now}},
+	}, now)
+	out, last := buf.String(), -1
+	for _, h := range []string{"ON YOU", "WAITING ON OTHERS", "REVIEW REQUESTED FROM YOU", "COULD NOT INSPECT"} {
+		i := strings.Index(out, h)
+		if i <= last {
+			t.Fatalf("section %q out of order:\n%s", h, out)
+		}
+		last = i
+	}
+	if i := strings.LastIndex(out, "o/r#3"); i < strings.Index(out, "COULD NOT INSPECT") {
+		t.Errorf("unknown PR printed outside its section:\n%s", out)
+	}
+	if strings.Index(out, "a/b#4") > strings.Index(out, "COULD NOT INSPECT") {
+		t.Errorf("review request printed after the unknown section:\n%s", out)
+	}
+}
+
 func TestPrintMineSingularHeader(t *testing.T) {
 	var buf bytes.Buffer
 	printMine(&buf, mine.Report{User: "alice", Mine: []mine.PR{{Repo: "o/r", Number: 1, Title: "t", Status: mine.Status{On: "you", Reason: "r", Since: time.Now()}}}}, time.Now())

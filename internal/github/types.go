@@ -7,6 +7,7 @@ import (
 	"encoding/base64"
 	"fmt"
 	"net/url"
+	"regexp"
 	"strconv"
 	"strings"
 	"time"
@@ -121,6 +122,21 @@ type Issue struct {
 
 // IsPR reports whether the issue is a pull request.
 func (i Issue) IsPR() bool { return i.PullRequest != nil }
+
+var repoPart = regexp.MustCompile(`^[\w.-]+$`)
+
+// Repo extracts "owner/repo" from the issue's html_url.
+func (i Issue) Repo() (string, error) {
+	u, err := url.Parse(i.HTMLURL)
+	if err != nil {
+		return "", err
+	}
+	parts := strings.Split(strings.Trim(u.Path, "/"), "/")
+	if len(parts) < 2 || !repoPart.MatchString(parts[0]) || !repoPart.MatchString(parts[1]) {
+		return "", fmt.Errorf("cannot parse repository from %q", i.HTMLURL)
+	}
+	return parts[0] + "/" + parts[1], nil
+}
 
 // Merged reports whether the pull request was merged.
 func (i Issue) Merged() bool { return i.PullRequest != nil && i.PullRequest.MergedAt != nil }
@@ -264,9 +280,9 @@ func (c *Client) Timeline(ctx context.Context, fullName string, number int) ([]T
 	return GetAll[TimelineEvent](ctx, c, fmt.Sprintf("repos/%s/issues/%d/timeline", fullName, number), nil, 10)
 }
 
-// Reviews returns the reviews on a pull request (first page only; the earliest review is what matters).
+// Reviews returns all reviews on a pull request (up to 10 pages).
 func (c *Client) Reviews(ctx context.Context, fullName string, number int) ([]Review, error) {
-	return GetAll[Review](ctx, c, fmt.Sprintf("repos/%s/pulls/%d/reviews", fullName, number), nil, 1)
+	return GetAll[Review](ctx, c, fmt.Sprintf("repos/%s/pulls/%d/reviews", fullName, number), nil, 10)
 }
 
 // Contents fetches and decodes a file from a repository. It returns

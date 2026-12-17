@@ -7,7 +7,6 @@ package find
 import (
 	"context"
 	"fmt"
-	"net/url"
 	"regexp"
 	"sort"
 	"strings"
@@ -65,19 +64,6 @@ func renderScope(scope string) (string, error) {
 	}
 }
 
-// RepoFromIssue extracts "owner/repo" from an issue's or pull request's html_url.
-func RepoFromIssue(htmlURL string) (string, error) {
-	u, err := url.Parse(htmlURL)
-	if err != nil {
-		return "", err
-	}
-	parts := strings.Split(strings.Trim(u.Path, "/"), "/")
-	if len(parts) < 2 || !ownerOrRepoName.MatchString(parts[0]) || !ownerOrRepoName.MatchString(parts[1]) {
-		return "", fmt.Errorf("cannot parse repository from %q", htmlURL)
-	}
-	return parts[0] + "/" + parts[1], nil
-}
-
 // Run searches the given scopes for issues that are actually free.
 func Run(ctx context.Context, c *github.Client, q Query, now time.Time) (Result, error) {
 	if len(q.Scopes) == 0 {
@@ -133,7 +119,7 @@ func Run(ctx context.Context, c *github.Client, q Query, now time.Time) (Result,
 		wg.Go(func() {
 			sem <- struct{}{}
 			defer func() { <-sem }()
-			repo, err := RepoFromIssue(iss.HTMLURL)
+			repo, err := iss.Repo()
 			if err != nil {
 				failed[i] = true
 				return

@@ -468,3 +468,32 @@ func TestStateMethodsErrors(t *testing.T) {
 		t.Errorf("PullCommits err = %v", err)
 	}
 }
+
+func TestIssueRepo(t *testing.T) {
+	for url, want := range map[string]string{
+		"https://github.com/etcd-io/bbolt/issues/5": "etcd-io/bbolt",
+		"https://github.com/o/r.js/pull/7":          "o/r.js",
+	} {
+		got, err := Issue{HTMLURL: url}.Repo()
+		if err != nil || got != want {
+			t.Errorf("Repo(%q) = %q, %v; want %q", url, got, err, want)
+		}
+	}
+	for _, bad := range []string{"", "https://example.com/", "https://github.com/only", "https://github.com/a b/c/pull/1", "%zz"} {
+		if _, err := (Issue{HTMLURL: bad}).Repo(); err == nil {
+			t.Errorf("Repo(%q) succeeded, want error", bad)
+		}
+	}
+}
+
+func TestReviewsPagesUpToTen(t *testing.T) {
+	hits := 0
+	c, _ := testClient(t, pagesHandler(t, "/repos/o/r/pulls/7/reviews", 10, `{"user":{"login":"bob"},"state":"APPROVED"}`, &hits))
+	got, err := c.Reviews(context.Background(), "o/r", 7)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if hits != 10 || len(got) != 10 {
+		t.Errorf("hits=%d len=%d, want 10 pages", hits, len(got))
+	}
+}

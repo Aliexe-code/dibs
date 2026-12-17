@@ -10,7 +10,6 @@ import (
 	"strings"
 	"time"
 
-	"github.com/Aliexe-code/dibs/internal/find"
 	"github.com/Aliexe-code/dibs/internal/github"
 	"github.com/Aliexe-code/dibs/internal/par"
 )
@@ -61,16 +60,9 @@ type Report struct {
 // Run lists the user's open PRs, classifies each one, and lists the PRs
 // where the user's review was requested. It only fetches; Classify decides.
 func Run(ctx context.Context, c *github.Client, opts Options, now time.Time) (Report, error) {
-	user := opts.User
-	if user != "" && !validUser.MatchString(user) {
-		return Report{}, fmt.Errorf("invalid GitHub login %q", user)
-	}
-	if user == "" {
-		me, err := c.Me(ctx)
-		if err != nil {
-			return Report{}, fmt.Errorf("cannot tell who you are: pass --user or set GITHUB_TOKEN (%w)", err)
-		}
-		user = me.Login
+	user, err := resolveUser(ctx, c, opts.User)
+	if err != nil {
+		return Report{}, err
 	}
 	limit := opts.Limit
 	if limit <= 0 {
@@ -94,19 +86,12 @@ func Run(ctx context.Context, c *github.Client, opts Options, now time.Time) (Re
 	prs := make([]PR, len(items))
 	failed := make([]bool, len(items))
 	par.ForEach(len(items), concurrency, func(i int) {
-		it := items[i]
-		prs[i] = PR{Number: it.Number, Title: it.Title, URL: it.HTMLURL, Updated: it.UpdatedAt}
-		repo, err := find.RepoFromIssue(it.HTMLURL)
-		if err == nil {
-			prs[i].Repo = repo
-			var facts Facts
-			if facts, err = gather(ctx, c, repo, it); err == nil {
-				prs[i].Status = Classify(facts, now)
-				return
-			}
+		pr, err := inspect(ctx, c, items[i], now)
+		if err != nil {
+			failed[i] = true
+			pr.Status = Status{On: OnUnknown, Reason: "lookup failed: " + err.Error()}
 		}
-		failed[i] = true
-		prs[i].Status = Status{On: "unknown", Reason: "lookup failed: " + err.Error()}
+		prs[i] = pr
 	})
 	if err := ctx.Err(); err != nil {
 		return Report{}, err
@@ -118,25 +103,87 @@ func Run(ctx context.Context, c *github.Client, opts Options, now time.Time) (Re
 		}
 	}
 	if unknown > 0 {
-		rep.Notes = append(rep.Notes, fmt.Sprintf("%d PRs could not be inspected", unknown))
+		rep.Notes = append(rep.Notes, fmt.Sprintf("%d %s could not be inspected", unknown, noun(unknown, "PR")))
 	}
 	sortPRs(prs)
 	rep.Mine = prs
 
-	asked, err := c.SearchIssues(ctx, "is:pr is:open review-requested:"+user+" archived:false sort:updated-desc", requestedPage)
-	if err := ctx.Err(); err != nil {
+	asked, notes, err := reviewRequests(ctx, c, user)
+	if err != nil {
 		return Report{}, err
 	}
-	if err != nil {
-		rep.Notes = append(rep.Notes, fmt.Sprintf("review requests unavailable: %v", err))
+	rep.ReviewRequested = asked
+	rep.Notes = append(rep.Notes, notes...)
+	return rep, nil
+}
+
+// noun returns word, pluralised with "s" unless n is 1.
+func noun(n int, word string) string {
+	if n == 1 {
+		return word
 	}
+	return word + "s"
+}
+
+// resolveUser validates a given login, or asks GitHub who the token belongs to.
+func resolveUser(ctx context.Context, c *github.Client, user string) (string, error) {
+	if user != "" {
+		if !validUser.MatchString(user) {
+			return "", fmt.Errorf("invalid GitHub login %q", user)
+		}
+		return user, nil
+	}
+	me, err := c.Me(ctx)
+	if err != nil {
+		return "", fmt.Errorf("cannot tell who you are: pass --user or set GITHUB_TOKEN (%w)", err)
+	}
+	return me.Login, nil
+}
+
+// reviewRequests lists the PRs awaiting the user's review. A failed search
+// or an unreadable item becomes a note; only context cancellation is an error.
+func reviewRequests(ctx context.Context, c *github.Client, user string) ([]ReviewRequest, []string, error) {
+	out := []ReviewRequest{}
+	var notes []string
+	asked, err := c.SearchIssues(ctx, "is:pr is:open review-requested:"+user+" archived:false sort:updated-desc", requestedPage)
+	if err := ctx.Err(); err != nil {
+		return nil, nil, err
+	}
+	if err != nil {
+		return out, []string{fmt.Sprintf("review requests unavailable: %v", err)}, nil
+	}
+	skipped := 0
 	for _, it := range asked.Items {
-		repo, _ := find.RepoFromIssue(it.HTMLURL) // an unparseable URL leaves Repo empty
-		rep.ReviewRequested = append(rep.ReviewRequested, ReviewRequest{
+		repo, err := it.Repo()
+		if err != nil {
+			skipped++
+			continue
+		}
+		out = append(out, ReviewRequest{
 			Repo: repo, Number: it.Number, Title: it.Title, URL: it.HTMLURL, Author: it.User.Login, Updated: it.UpdatedAt,
 		})
 	}
-	return rep, nil
+	if skipped > 0 {
+		notes = append(notes, fmt.Sprintf("%d review %s could not be read", skipped, noun(skipped, "request")))
+	}
+	return out, notes, nil
+}
+
+// inspect gathers the facts for one PR and classifies it. On error the
+// returned PR still carries its identity so the caller can report it.
+func inspect(ctx context.Context, c *github.Client, it github.Issue, now time.Time) (PR, error) {
+	pr := PR{Number: it.Number, Title: it.Title, URL: it.HTMLURL, Updated: it.UpdatedAt}
+	repo, err := it.Repo()
+	if err != nil {
+		return pr, err
+	}
+	pr.Repo = repo
+	facts, err := gather(ctx, c, repo, it)
+	if err != nil {
+		return pr, err
+	}
+	pr.Status = Classify(facts, now)
+	return pr, nil
 }
 
 // gather fetches everything Classify needs for one PR, sequentially.
@@ -202,7 +249,7 @@ func gather(ctx context.Context, c *github.Client, repo string, it github.Issue)
 		if strings.EqualFold(s.Name, "tide") {
 			continue
 		}
-		f.Checks = append(f.Checks, Check{Name: s.Name, State: s.State})
+		f.Checks = append(f.Checks, s)
 	}
 	return f, nil
 }
@@ -212,9 +259,9 @@ func gather(ctx context.Context, c *github.Client, repo string, it github.Issue)
 func sortPRs(prs []PR) {
 	group := func(p PR) int {
 		switch p.Status.On {
-		case "you":
+		case OnYou:
 			return 0
-		case "unknown":
+		case OnUnknown:
 			return 2
 		}
 		return 1
