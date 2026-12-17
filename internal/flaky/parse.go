@@ -46,7 +46,7 @@ type Test struct {
 // PackageFailure is a package that failed for a reason other than its tests.
 type PackageFailure struct {
 	Package string   `json:"package"`
-	Reason  string   `json:"reason"` // "build failed" | "panic" | "timeout" | "failed"
+	Reason  Reason   `json:"reason"` // "build failed" | "panic" | "timeout" | "failed"
 	Output  []string `json:"output"` // see Parse for which lines
 }
 
@@ -58,12 +58,15 @@ type Result struct {
 	Runs     int              `json:"runs"`     // total pass+fail test runs seen
 }
 
+// Reason says why a package failed.
+type Reason string
+
 // Package failure reasons.
 const (
-	reasonBuild   = "build failed"
-	reasonPanic   = "panic"
-	reasonTimeout = "timeout"
-	reasonFailed  = "failed"
+	reasonBuild   Reason = "build failed"
+	reasonPanic   Reason = "panic"
+	reasonTimeout Reason = "timeout"
+	reasonFailed  Reason = "failed"
 )
 
 // event is the subset of a test2json event that Parse reads.
@@ -141,7 +144,7 @@ func parse(r io.Reader, onFail func(pkg, test string)) (Result, int, error) {
 			if errors.Is(err, io.EOF) {
 				break
 			}
-			return Result{}, p.events, err
+			return p.result(), p.events, err
 		}
 	}
 	return p.result(), p.events, nil
@@ -321,6 +324,7 @@ func (p *parser) result() Result {
 			Package: pkg, Reason: reasonBuild, Output: orElse(p.buildOut[ip], nil),
 		})
 	}
+	sort.SliceStable(res.Packages, func(i, j int) bool { return res.Packages[i].Package < res.Packages[j].Package })
 	return res
 }
 

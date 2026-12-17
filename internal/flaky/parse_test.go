@@ -226,7 +226,7 @@ func TestParsePanicPackageFailure(t *testing.T) {
 		t.Fatalf("packages = %+v", res.Packages)
 	}
 	pf := res.Packages[0]
-	if pf.Package != "ex/crash" || pf.Reason != "panic" {
+	if pf.Package != "ex/crash" || pf.Reason != Reason("panic") {
 		t.Errorf("pkg failure = %+v, want panic", pf)
 	}
 	if len(pf.Output) == 0 || !strings.HasPrefix(pf.Output[0], "panic: assignment to entry in nil map") {
@@ -246,7 +246,7 @@ func TestParseTimeoutPackageFailure(t *testing.T) {
 		t.Fatalf("packages = %+v", res.Packages)
 	}
 	pf := res.Packages[0]
-	if pf.Package != "ex/slow" || pf.Reason != "timeout" {
+	if pf.Package != "ex/slow" || pf.Reason != Reason("timeout") {
 		t.Errorf("pkg failure = %+v, want timeout", pf)
 	}
 	if pf.Output[0] != "panic: test timed out after 1s" {
@@ -260,7 +260,7 @@ func TestParseTimeoutPackageFailure(t *testing.T) {
 func TestParsePanicFromPackageLevelOutput(t *testing.T) {
 	s := ev("output", "p", "", "panic: boom\n") + ev("output", "p", "", "goroutine 1 [running]:\n") + ev("fail", "p", "", "")
 	res := parseString(t, s)
-	if len(res.Packages) != 1 || res.Packages[0].Reason != "panic" || len(res.Packages[0].Output) != 2 {
+	if len(res.Packages) != 1 || res.Packages[0].Reason != Reason("panic") || len(res.Packages[0].Output) != 2 {
 		t.Errorf("packages = %+v", res.Packages)
 	}
 }
@@ -293,7 +293,7 @@ func TestParseBuildFailure(t *testing.T) {
 		t.Fatalf("packages = %+v", res.Packages)
 	}
 	pf := res.Packages[0]
-	if pf.Package != "ex/broken" || pf.Reason != "build failed" {
+	if pf.Package != "ex/broken" || pf.Reason != Reason("build failed") {
 		t.Errorf("pkg failure = %+v", pf)
 	}
 	if len(pf.Output) != 2 || !strings.Contains(pf.Output[1], "cannot use") {
@@ -305,15 +305,15 @@ func TestParseBuildFailureImportPathDiffersFromPackage(t *testing.T) {
 	res := parseFixture(t, "buildx.jsonl")
 	var names []string
 	for _, pf := range res.Packages {
-		if pf.Reason != "build failed" {
+		if pf.Reason != Reason("build failed") {
 			t.Errorf("%+v: want build failed", pf)
 		}
 		names = append(names, pf.Package)
 	}
-	if !reflect.DeepEqual(names, []string{"ex/xt", "ex/vet"}) {
-		t.Errorf("packages = %q, want ex/xt and ex/vet (keyed by the package, not the import path)", names)
+	if !reflect.DeepEqual(names, []string{"ex/vet", "ex/xt"}) {
+		t.Errorf("packages = %q, want ex/vet and ex/xt (keyed by the package, not the import path)", names)
 	}
-	if !strings.Contains(strings.Join(res.Packages[0].Output, "\n"), "cannot use") {
+	if !strings.Contains(strings.Join(res.Packages[1].Output, "\n"), "cannot use") {
 		t.Errorf("xt output = %q", res.Packages[0].Output)
 	}
 }
@@ -322,7 +322,7 @@ func TestParseBuildFailWithoutPackageEvent(t *testing.T) {
 	s := `{"ImportPath":"ex/q [ex/q.test]","Action":"build-output","Output":"oops\n"}` + "\n" +
 		`{"ImportPath":"ex/q [ex/q.test]","Action":"build-fail"}` + "\n"
 	res := parseString(t, s)
-	if len(res.Packages) != 1 || res.Packages[0].Package != "ex/q" || res.Packages[0].Reason != "build failed" ||
+	if len(res.Packages) != 1 || res.Packages[0].Package != "ex/q" || res.Packages[0].Reason != Reason("build failed") ||
 		!reflect.DeepEqual(res.Packages[0].Output, []string{"oops"}) {
 		t.Errorf("packages = %+v", res.Packages)
 	}
@@ -338,7 +338,7 @@ func TestParsePackageFailedOnlyBecauseOfTests(t *testing.T) {
 func TestParsePlainPackageFailure(t *testing.T) {
 	s := ev("output", "p", "", "exit status 1\n") + ev("output", "p", "", "FAIL\tp\t0.1s\n") + ev("fail", "p", "", "")
 	res := parseString(t, s)
-	if len(res.Packages) != 1 || res.Packages[0].Reason != "failed" ||
+	if len(res.Packages) != 1 || res.Packages[0].Reason != Reason("failed") ||
 		!reflect.DeepEqual(res.Packages[0].Output, []string{"exit status 1", "FAIL\tp\t0.1s"}) {
 		t.Errorf("packages = %+v", res.Packages)
 	}
@@ -369,5 +369,16 @@ func TestParsePassingPackageAndSkippedTests(t *testing.T) {
 	res := parseString(t, s)
 	if res.Total != 0 || res.Runs != 0 || len(res.Packages) != 0 {
 		t.Errorf("res = %+v", res)
+	}
+}
+
+func TestParsePackagesSortedByName(t *testing.T) {
+	s := ev("fail", "z/pkg", "", "") + ev("fail", "a/pkg", "", "") + ev("fail", "m/pkg", "", "")
+	var got []string
+	for _, pf := range parseString(t, s).Packages {
+		got = append(got, pf.Package)
+	}
+	if !reflect.DeepEqual(got, []string{"a/pkg", "m/pkg", "z/pkg"}) {
+		t.Errorf("packages = %q, want sorted by name", got)
 	}
 }

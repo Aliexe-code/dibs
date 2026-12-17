@@ -259,7 +259,7 @@ func useFlakyExec(t *testing.T, fixture string, execErr error) *[]string {
 	}
 	var got []string
 	old := flakyExec
-	flakyExec = func(_ context.Context, args []string, w io.Writer) error {
+	flakyExec = func(_ context.Context, args []string, w, _ io.Writer) error {
 		got = args
 		_, _ = w.Write(data)
 		return execErr
@@ -369,7 +369,7 @@ func TestFlakyRunPackageFailures(t *testing.T) {
 	if !strings.Contains(out, "\n0 runs of 0 tests · 0 flaky · 0 broken · 1 package failure\n") {
 		t.Errorf("out:\n%s", out)
 	}
-	if n := strings.Count(out, "\n    "); n != 15+1 {
+	if n := strings.Count(out, "\n    "); n != 14+1 {
 		t.Errorf("indented lines = %d, want 15 output lines and the ... marker", n)
 	}
 	if !strings.Contains(out, "\n    ...\n") {
@@ -398,7 +398,7 @@ func TestFlakyRunPackagePluralAndFailedTail(t *testing.T) {
 		fmt.Fprintf(&b, `{"Action":"fail","Package":%q}`+"\n", pkg)
 	}
 	old := flakyExec
-	flakyExec = func(_ context.Context, _ []string, w io.Writer) error {
+	flakyExec = func(_ context.Context, _ []string, w, _ io.Writer) error {
 		_, err := io.WriteString(w, b.String())
 		return err
 	}
@@ -407,7 +407,7 @@ func TestFlakyRunPackagePluralAndFailedTail(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !strings.Contains(out, "PACKAGE p: failed\n    ...\n    l5\n") || !strings.Contains(out, "    l19\nPACKAGE q: failed") || !strings.Contains(out, "2 package failures\n") {
+	if !strings.Contains(out, "PACKAGE p: failed\n    ...\n    l6\n") || !strings.Contains(out, "    l19\nPACKAGE q: failed") || !strings.Contains(out, "2 package failures\n") {
 		t.Errorf("a plain failure shows the tail of its output:\n%s", out)
 	}
 }
@@ -420,13 +420,13 @@ func TestFlakyRunOutputCappedAt15Lines(t *testing.T) {
 	}
 	b.WriteString(`{"Action":"fail","Package":"p","Test":"TestBig"}` + "\n")
 	old := flakyExec
-	flakyExec = func(_ context.Context, _ []string, w io.Writer) error {
+	flakyExec = func(_ context.Context, _ []string, w, _ io.Writer) error {
 		_, err := io.WriteString(w, b.String())
 		return err
 	}
 	t.Cleanup(func() { flakyExec = old })
 	out, _, _ := runFlakyCLI(t, "run", "./...")
-	if !strings.Contains(out, "    line 14\n    ...\n") || strings.Contains(out, "line 15") {
+	if !strings.Contains(out, "    line 13\n    ...\n") || strings.Contains(out, "line 14") {
 		t.Errorf("out:\n%s", out)
 	}
 }
@@ -437,7 +437,7 @@ func TestFlakyRunClean(t *testing.T) {
 		b.WriteString(`{"Action":"run","Package":"p","Test":"TestA"}` + "\n" + `{"Action":"pass","Package":"p","Test":"TestA"}` + "\n")
 	}
 	old := flakyExec
-	flakyExec = func(_ context.Context, _ []string, w io.Writer) error {
+	flakyExec = func(_ context.Context, _ []string, w, _ io.Writer) error {
 		_, err := io.WriteString(w, b.String())
 		return err
 	}
@@ -493,5 +493,18 @@ func TestShellQuote(t *testing.T) {
 		if got := shellQuote(in); got != want {
 			t.Errorf("shellQuote(%q) = %q, want %q", in, got, want)
 		}
+	}
+}
+
+func TestFlakyRunPassesInjectedStderrToExec(t *testing.T) {
+	old := flakyExec
+	flakyExec = func(_ context.Context, _ []string, _, errW io.Writer) error {
+		_, err := io.WriteString(errW, "go: noise\n")
+		return err
+	}
+	t.Cleanup(func() { flakyExec = old })
+	_, errOut, err := runFlakyCLI(t, "run", "--json", "./...")
+	if err != nil || !strings.Contains(errOut, "go: noise\n") {
+		t.Errorf("stderr = %q err = %v, want exec's stderr in the injected writer", errOut, err)
 	}
 }

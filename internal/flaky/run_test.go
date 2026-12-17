@@ -54,7 +54,7 @@ func fixtureExec(t *testing.T, name string, err error) Exec {
 	if rerr != nil {
 		t.Fatal(rerr)
 	}
-	return func(ctx context.Context, args []string, w io.Writer) error {
+	return func(ctx context.Context, args []string, w, _ io.Writer) error {
 		_, _ = w.Write(data)
 		return err
 	}
@@ -81,7 +81,7 @@ func TestHelperProcessExit(t *testing.T) {
 
 func TestRunNoPackages(t *testing.T) {
 	called := false
-	_, err := Run(context.Background(), Options{}, func(context.Context, []string, io.Writer) error {
+	_, err := Run(context.Background(), Options{}, func(context.Context, []string, io.Writer, io.Writer) error {
 		called = true
 		return nil
 	})
@@ -93,7 +93,7 @@ func TestRunNoPackages(t *testing.T) {
 func TestRunPassesArgsToExec(t *testing.T) {
 	var got []string
 	opts := Options{Packages: []string{"./x"}, Count: 2}
-	_, err := Run(context.Background(), opts, func(_ context.Context, args []string, w io.Writer) error {
+	_, err := Run(context.Background(), opts, func(_ context.Context, args []string, w, _ io.Writer) error {
 		got = args
 		return nil
 	})
@@ -141,7 +141,7 @@ func TestRunCancelledReturnsCtxErr(t *testing.T) {
 }
 
 func TestRunExitWithNoEventsIsAnError(t *testing.T) {
-	x := func(_ context.Context, _ []string, w io.Writer) error {
+	x := func(_ context.Context, _ []string, w, _ io.Writer) error {
 		_, _ = io.WriteString(w, "go: unknown flag\n")
 		return exitError(t)
 	}
@@ -175,7 +175,7 @@ func TestRunOnFailIsLive(t *testing.T) {
 			}
 		},
 	}
-	x := func(ctx context.Context, _ []string, w io.Writer) error {
+	x := func(ctx context.Context, _ []string, w, _ io.Writer) error {
 		_, _ = io.WriteString(w, ev("run", "p", "TestA", "")+ev("fail", "p", "TestA", ""))
 		select {
 		case <-first: // only reachable if OnFail ran before exec returned
@@ -195,7 +195,7 @@ func TestRunOnFailIsLive(t *testing.T) {
 
 func TestExecGoMissingBinary(t *testing.T) {
 	t.Setenv("PATH", t.TempDir())
-	err := ExecGo(context.Background(), []string{"version"}, io.Discard)
+	err := ExecGo(context.Background(), []string{"version"}, io.Discard, io.Discard)
 	if err == nil {
 		t.Fatal("want an error when go is not on PATH")
 	}
@@ -254,6 +254,13 @@ func TestAlwaysPasses(t *testing.T) {}
 			t.Fatal(err)
 		}
 	}
+	// Hermetic: ignore the developer's go environment and never use the network.
+	t.Setenv("GOFLAGS", "")
+	t.Setenv("GOTOOLCHAIN", "local")
+	t.Setenv("GOWORK", "off")
+	t.Setenv("GOPROXY", "off")
+	// The counter file is shared by every run, which is only safe because
+	// runs are sequential within one test binary (no t.Parallel, no -parallel).
 	t.Setenv("FLAKY_COUNTER", filepath.Join(t.TempDir(), "counter"))
 	t.Chdir(dir)
 
@@ -276,5 +283,17 @@ func TestAlwaysPasses(t *testing.T) {}
 	}
 	if len(failed) != 2 || res.Total != 2 || res.Runs != 8 {
 		t.Errorf("failed = %q total = %d runs = %d", failed, res.Total, res.Runs)
+	}
+}
+
+func TestRunExecErrorReachesParserAndStillReturnsResult(t *testing.T) {
+	boom := errors.New("pipe broke")
+	_, err := Run(context.Background(), Options{Packages: []string{"p"}},
+		func(_ context.Context, _ []string, w, _ io.Writer) error {
+			_, _ = io.WriteString(w, ev("run", "p", "TestA", "")+ev("fail", "p", "TestA", ""))
+			return boom
+		})
+	if !errors.Is(err, boom) {
+		t.Errorf("err = %v, want %v", err, boom)
 	}
 }

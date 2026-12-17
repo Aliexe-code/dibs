@@ -31,15 +31,18 @@ type Options struct {
 	OnFail   func(pkg, test string) // optional; called as each failing run is seen
 }
 
-// Exec runs `go <args...>` writing stdout to w. The default, ExecGo, uses
-// exec.CommandContext and passes stderr through to os.Stderr.
-type Exec func(ctx context.Context, args []string, w io.Writer) error
+// Exec runs `go <args...>`, writing stdout to stdout and stderr to stderr.
+// The default, ExecGo, uses exec.CommandContext.
+type Exec func(ctx context.Context, args []string, stdout, stderr io.Writer) error
 
 // ExecGo runs the go tool in the current directory.
-func ExecGo(ctx context.Context, args []string, w io.Writer) error {
+func ExecGo(ctx context.Context, args []string, stdout, stderr io.Writer) error {
 	cmd := exec.CommandContext(ctx, "go", args...)
-	cmd.Stdout = w
-	cmd.Stderr = os.Stderr
+	cmd.Stdout = stdout
+	cmd.Stderr = stderr
+	// After ctx kills go, test binaries it started can keep the stdout pipe
+	// open and block Wait forever; WaitDelay force-closes the pipe.
+	cmd.WaitDelay = 5 * time.Second
 	return cmd.Run()
 }
 
@@ -81,14 +84,15 @@ func Run(ctx context.Context, opts Options, x Exec) (Result, error) {
 	pr, pw := io.Pipe()
 	execErr := make(chan error, 1)
 	go func() {
-		err := x(ctx, Args(opts), pw)
-		pw.Close()
+		err := x(ctx, Args(opts), pw, os.Stderr)
+		pw.CloseWithError(err) // nil closes normally (EOF)
 		execErr <- err
 	}()
 	res, events, perr := parse(pr, opts.OnFail)
 	pr.Close() // unblock exec if parse stopped early
 	err := <-execErr
-	if perr != nil {
+	// perr is exec's own error when the pipe was closed with it; handled below.
+	if perr != nil && perr != err {
 		return Result{}, perr
 	}
 	if err == nil {

@@ -145,8 +145,11 @@ func hintTests(issues []flaky.Issue) []string {
 	for _, iss := range issues {
 		for _, t := range iss.Tests {
 			top, _, _ := strings.Cut(t, "/")
-			if len(names) < flakyHintTests && !slices.Contains(names, top) {
+			if !slices.Contains(names, top) {
 				names = append(names, top)
+			}
+			if len(names) == flakyHintTests {
+				return names
 			}
 		}
 	}
@@ -191,7 +194,9 @@ func runFlakyRun(ctx context.Context, args []string, stdout, stderr io.Writer) e
 	}
 	fmt.Fprintf(stderr, "running: go %s\n", strings.Join(quoted, " "))
 
-	res, err := flaky.Run(ctx, opts, flakyExec)
+	res, err := flaky.Run(ctx, opts, func(ctx context.Context, args []string, out, _ io.Writer) error {
+		return flakyExec(ctx, args, out, stderr)
+	})
 	if err != nil {
 		return err
 	}
@@ -254,16 +259,16 @@ func dropRunNoise(lines []string) []string {
 	return out
 }
 
-// showLines caps lines at flakyShowLines, keeping the head (or the tail when
-// fromEnd) and marking the cut with "...".
+// showLines caps lines at flakyShowLines including the "..." marker, keeping
+// the head (or the tail when fromEnd) and marking the cut.
 func showLines(lines []string, fromEnd bool) []string {
 	if len(lines) <= flakyShowLines {
 		return lines
 	}
 	if fromEnd {
-		return append([]string{"..."}, lines[len(lines)-flakyShowLines:]...)
+		return append([]string{"..."}, lines[len(lines)-(flakyShowLines-1):]...)
 	}
-	return append(slices.Clone(lines[:flakyShowLines]), "...")
+	return append(slices.Clone(lines[:flakyShowLines-1]), "...")
 }
 
 func printIndented(w io.Writer, lines []string) {
