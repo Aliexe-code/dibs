@@ -1,0 +1,563 @@
+// SPDX-License-Identifier: Apache-2.0
+
+package tui
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"regexp"
+	"slices"
+	"strings"
+	"testing"
+
+	tea "charm.land/bubbletea/v2"
+	"github.com/charmbracelet/colorprofile"
+	"github.com/charmbracelet/x/ansi"
+
+	"github.com/Aliexe-code/dibs/internal/mine"
+)
+
+func TestInitialLoadCallsMineOnce(t *testing.T) {
+	f := &fakes{}
+	h := newTestModel(t, f.sources())
+	if got := f.calls(); got != 1 {
+		t.Fatalf("Mine called %d times, want 1", got)
+	}
+	h.contains("dibs · alice", "1 My PRs", "2 Find", "3 Review requests")
+}
+
+func TestMyPRsRowsAreGroupedAndFormatted(t *testing.T) {
+	h := newTestModel(t, (&fakes{}).sources())
+	v := h.view()
+	order := []string{"etcd-io/bbolt#1366", "prometheus/prometheus#15001", "grpc/grpc-go#8123", "kubernetes/kubernetes#99"}
+	last := -1
+	for _, want := range order {
+		i := strings.Index(v, want)
+		if i < 0 {
+			t.Fatalf("view lacks %q:\n%s", want, v)
+		}
+		if i < last {
+			t.Errorf("%q is out of mine order:\n%s", want, v)
+		}
+		last = i
+	}
+	h.contains("ON YOU", "WAITING", "UNKNOWN", "CI failing: DCO", "2d", "9d", "ping?", "…")
+	// Only the stale waiting PR is nudged.
+	if n := strings.Count(v, "ping?"); n != 1 {
+		t.Errorf("ping? appears %d times, want 1:\n%s", n, v)
+	}
+}
+
+func TestTabSwitching(t *testing.T) {
+	h := newTestModel(t, (&fakes{}).sources())
+	h.press("2")
+	h.contains("Find arrives in the next release")
+	h.press("3")
+	h.contains("server: fix lease renewal race", "by @carol")
+	h.lacks("Find arrives")
+	h.press("1")
+	h.contains("etcd-io/bbolt#1366")
+	h.press("tab")
+	h.contains("Find arrives in the next release")
+	h.press("tab", "tab")
+	h.contains("etcd-io/bbolt#1366") // wrapped around to 1
+	h.press("shift+tab")
+	h.contains("server: fix lease renewal race") // wrapped back to 3
+}
+
+func TestFindPlaceholderMentionsQuery(t *testing.T) {
+	h := newTestModel(t, (&fakes{}).sources(), Options{User: "alice", FindQuery: "org:etcd-io · good first issue"})
+	h.press("2")
+	h.contains("Find arrives in the next release", "org:etcd-io · good first issue")
+}
+
+func TestEnterOpensDetailAndEscGoesBack(t *testing.T) {
+	h := newTestModel(t, (&fakes{}).sources())
+	h.press("enter") // first row: bbolt, on you
+	h.contains(
+		"db: reject a file truncated below the meta high-water mark",
+		"https://github.com/etcd-io/bbolt/pull/1366",
+		"on you", "CI failing: DCO", "2d",
+	)
+	h.lacks("polite ping")
+	h.press("esc")
+	h.lacks("https://github.com/etcd-io/bbolt/pull/1366")
+	h.contains("etcd-io/bbolt#1366", "prometheus/prometheus#15001")
+	if h.quit {
+		t.Error("esc in a detail view quit the program")
+	}
+}
+
+func TestDetailShowsNudgeHintAndQGoesBack(t *testing.T) {
+	h := newTestModel(t, (&fakes{}).sources())
+	h.press("down", "enter") // second row: prometheus, nudge due
+	h.contains("prometheus/prometheus#15001", "waiting on maintainers", "9d", "polite ping")
+	h.press("q")
+	if h.quit {
+		t.Fatal("q in a detail view quit the program")
+	}
+	h.contains("etcd-io/bbolt#1366")
+	h.press("q")
+	if !h.quit {
+		t.Error("q on a list did not quit")
+	}
+}
+
+func TestEnterOnReviewRequestOpensURL(t *testing.T) {
+	f := &fakes{}
+	h := newTestModel(t, f.sources())
+	h.press("3", "enter")
+	if got := f.openedURLs(); len(got) != 1 || got[0] != "https://github.com/etcd-io/etcd/pull/19001" {
+		t.Errorf("opened = %v", got)
+	}
+	h.contains("opened https://github.com/etcd-io/etcd/pull/19001")
+}
+
+func TestOpenKeyOpensSelectedURL(t *testing.T) {
+	f := &fakes{}
+	h := newTestModel(t, f.sources())
+	h.press("o")
+	h.press("down", "o")
+	want := []string{"https://github.com/etcd-io/bbolt/pull/1366", "https://github.com/prometheus/prometheus/pull/15001"}
+	got := f.openedURLs()
+	if len(got) != 2 || got[0] != want[0] || got[1] != want[1] {
+		t.Errorf("opened = %v, want %v", got, want)
+	}
+	h.press("enter", "o") // from the detail view too
+	if got := f.openedURLs(); len(got) != 3 || got[2] != want[1] {
+		t.Errorf("opened from detail = %v", got)
+	}
+}
+
+func TestOpenErrorAndMissingOpener(t *testing.T) {
+	f := &fakes{openErr: errors.New("no browser")}
+	h := newTestModel(t, f.sources())
+	h.press("o")
+	h.contains("could not open", "no browser")
+
+	src := (&fakes{}).sources()
+	src.OpenURL = nil
+	h = newTestModel(t, src)
+	h.press("o")
+	h.contains("opening links is not available")
+	h.press("2", "o")
+	h.contains("nothing selected")
+}
+
+func TestCopyKeySetsClipboard(t *testing.T) {
+	h := newTestModel(t, (&fakes{}).sources())
+	h.press("y")
+	if len(h.clipboard) != 1 || h.clipboard[0] != "https://github.com/etcd-io/bbolt/pull/1366" {
+		t.Errorf("clipboard = %v", h.clipboard)
+	}
+	h.contains("copied https://github.com/etcd-io/bbolt/pull/1366")
+	h.press("2", "y")
+	if len(h.clipboard) != 1 {
+		t.Errorf("y with nothing selected wrote the clipboard: %v", h.clipboard)
+	}
+}
+
+func TestRefreshReloads(t *testing.T) {
+	f := &fakes{mineFn: resultN}
+	h := newTestModel(t, f.sources())
+	h.contains("result-1")
+	h.press("R")
+	if f.calls() != 2 {
+		t.Fatalf("Mine called %d times, want 2", f.calls())
+	}
+	h.contains("result-2")
+	h.lacks("result-1")
+	// R also refreshes from the Review requests tab.
+	h.press("3", "R")
+	if f.calls() != 3 {
+		t.Errorf("Mine called %d times after R on tab 3, want 3", f.calls())
+	}
+	// There is nothing to refresh on the Find placeholder.
+	h.press("2", "R")
+	if f.calls() != 3 {
+		t.Errorf("R on the Find tab reloaded Mine")
+	}
+}
+
+func TestStaleResultIsDropped(t *testing.T) {
+	f := &fakes{mineFn: resultN}
+	h := newTestModel(t, f.sources())
+
+	// Press R twice, holding back both results.
+	var held [][]tea.Msg
+	for range 2 {
+		var cmd tea.Cmd
+		h.m, cmd = h.m.Update(keyMsg("R"))
+		held = append(held, h.collect(cmd))
+	}
+	if f.calls() != 3 {
+		t.Fatalf("Mine called %d times, want 3", f.calls())
+	}
+	// Deliver the newest result first, then the older one.
+	for _, msg := range held[1] {
+		h.send(msg)
+	}
+	for _, msg := range held[0] {
+		h.send(msg)
+	}
+	h.contains("result-3")
+	h.lacks("result-2")
+}
+
+func TestErrorThenRetry(t *testing.T) {
+	f := &fakes{mineFn: func(call int) (mine.Report, error) {
+		if call == 1 {
+			return mine.Report{}, errBoom
+		}
+		return sampleReport(), nil
+	}}
+	h := newTestModel(t, f.sources())
+	h.contains("boom: GitHub returned 500", "press R to retry")
+	h.press("3")
+	h.contains("press R to retry")
+	h.press("R")
+	h.contains("server: fix lease renewal race")
+	h.lacks("press R to retry")
+}
+
+func TestLoadingState(t *testing.T) {
+	ctx, cancel := context.WithCancel(context.Background())
+	t.Cleanup(cancel)
+	src := (&fakes{}).sources()
+	src.Mine = func(ctx context.Context) (mine.Report, error) {
+		<-ctx.Done()
+		return mine.Report{}, ctx.Err()
+	}
+	h := newTestModelCtx(t, ctx, src)
+	h.contains("Loading your pull requests")
+	h.press("3")
+	h.contains("Loading review requests")
+}
+
+func TestEmptyStates(t *testing.T) {
+	f := &fakes{mineFn: func(int) (mine.Report, error) {
+		return mine.Report{User: "alice", Mine: []mine.PR{}, ReviewRequested: []mine.ReviewRequest{}}, nil
+	}}
+	h := newTestModel(t, f.sources())
+	h.contains("You have no open pull requests.")
+	h.press("3")
+	h.contains("Nobody has asked for your review.")
+}
+
+func TestMineUnavailable(t *testing.T) {
+	h := newTestModel(t, Sources{})
+	h.contains("not available")
+	h.press("R")
+	h.press("3")
+	h.contains("not available")
+}
+
+func TestNotesShownInStatusLine(t *testing.T) {
+	f := &fakes{mineFn: func(int) (mine.Report, error) {
+		r := sampleReport()
+		r.Notes = []string{"2 PRs could not be inspected", "rate limit is low"}
+		return r, nil
+	}}
+	h := newTestModel(t, f.sources())
+	h.contains("2 PRs could not be inspected", "rate limit is low")
+	h.press("o")
+	h.lacks("rate limit is low") // a transient status replaces the notes
+	h.contains("opened")
+}
+
+func TestTooSmallWindow(t *testing.T) {
+	h := newTestModel(t, (&fakes{}).sources())
+	for _, size := range [][2]int{{59, 30}, {100, 14}, {10, 3}} {
+		h.resize(size[0], size[1])
+		h.contains("Terminal too small (need at least 60×15)")
+		h.lacks("etcd-io/bbolt")
+	}
+	h.press("q")
+	if !h.quit {
+		t.Error("q did not quit from the too-small screen")
+	}
+
+	h = newTestModel(t, (&fakes{}).sources())
+	h.resize(60, 15)
+	h.lacks("Terminal too small")
+	h.contains("etcd-io/bbolt#1366")
+}
+
+func TestLayoutFitsWindow(t *testing.T) {
+	for _, size := range [][2]int{{60, 15}, {80, 24}, {100, 30}, {200, 50}} {
+		h := newTestModel(t, (&fakes{}).sources())
+		h.resize(size[0], size[1])
+		for _, keys := range [][]string{{}, {"?"}, {"?", "enter"}, {"3"}, {"2"}} {
+			h.press(keys...)
+			lines := strings.Split(h.view(), "\n")
+			if len(lines) > size[1] {
+				t.Errorf("%dx%d after %v: %d lines", size[0], size[1], keys, len(lines))
+			}
+			for _, l := range lines {
+				if w := ansi.StringWidth(l); w > size[0] {
+					t.Errorf("%dx%d after %v: line is %d wide: %q", size[0], size[1], keys, w, l)
+				}
+			}
+		}
+	}
+}
+
+func TestQuitCancelsLoadContext(t *testing.T) {
+	f := &fakes{}
+	h := newTestModel(t, f.sources())
+	if err := f.mineCtxs[0].Err(); err != nil {
+		t.Fatalf("ctx cancelled before quit: %v", err)
+	}
+	_, cmd := h.m.Update(keyMsg("q"))
+	if cmd == nil {
+		t.Fatal("q returned no command")
+	}
+	if _, ok := cmd().(tea.QuitMsg); !ok {
+		t.Errorf("q did not produce tea.Quit")
+	}
+	if f.mineCtxs[0].Err() == nil {
+		t.Error("the load ctx was not cancelled on quit")
+	}
+}
+
+func TestCtrlCQuitsEverywhere(t *testing.T) {
+	h := newTestModel(t, (&fakes{}).sources())
+	h.press("/") // while typing a filter, q is text but ctrl+c still quits
+	h.press("q")
+	if h.quit {
+		t.Fatal("q quit while typing a filter")
+	}
+	h.press("ctrl+c")
+	if !h.quit {
+		t.Error("ctrl+c did not quit")
+	}
+}
+
+func TestParentContextCancelStopsLoads(t *testing.T) {
+	ctx, cancel := context.WithCancel(context.Background())
+	f := &fakes{}
+	newTestModelCtx(t, ctx, f.sources())
+	cancel()
+	if f.mineCtxs[0].Err() == nil {
+		t.Error("cancelling the parent ctx did not cancel the load ctx")
+	}
+}
+
+func TestFilterNarrowsList(t *testing.T) {
+	h := newTestModel(t, (&fakes{}).sources())
+	h.press("/")
+	h.typeText("prometh")
+	h.contains("prometheus/prometheus#15001")
+	h.lacks("etcd-io/bbolt#1366", "kubernetes/kubernetes#99")
+	h.press("enter") // accept the filter
+	h.contains("prometheus/prometheus#15001")
+	h.lacks("etcd-io/bbolt#1366")
+	h.press("enter") // detail of the filtered row
+	h.contains("waiting on maintainers")
+	h.press("esc")
+	h.contains("prometheus/prometheus#15001")
+	h.lacks("etcd-io/bbolt#1366")
+	h.press("esc") // clears the filter before anything else
+	if h.quit {
+		t.Fatal("esc quit")
+	}
+	h.contains("etcd-io/bbolt#1366", "prometheus/prometheus#15001")
+}
+
+func TestQClearsAppliedFilterBeforeQuitting(t *testing.T) {
+	h := newTestModel(t, (&fakes{}).sources())
+	h.press("/")
+	h.typeText("grpc")
+	h.press("enter")
+	h.lacks("etcd-io/bbolt#1366")
+	h.press("q")
+	if h.quit {
+		t.Fatal("q quit instead of clearing the filter")
+	}
+	h.contains("etcd-io/bbolt#1366")
+}
+
+func TestFilterWithNoMatchEmptiesList(t *testing.T) {
+	h := newTestModel(t, (&fakes{}).sources())
+	h.press("/")
+	h.typeText("zzzzz")
+	h.lacks("etcd-io/bbolt#1366")
+	h.press("esc")
+	h.contains("etcd-io/bbolt#1366")
+}
+
+func TestHelpToggles(t *testing.T) {
+	h := newTestModel(t, (&fakes{}).sources())
+	h.contains("enter details", "o open", "y copy", "? help", "q quit")
+	h.lacks("next tab")
+	h.press("?")
+	h.contains("next tab", "previous tab", "refresh")
+	h.press("?")
+	h.lacks("next tab")
+	h.press("enter")
+	h.contains("esc back")
+	h.lacks("enter details")
+}
+
+func TestNavigationKeysMoveSelection(t *testing.T) {
+	f := &fakes{}
+	h := newTestModel(t, f.sources())
+	h.press("j", "j")
+	h.press("o")
+	if got := f.openedURLs(); got[0] != "https://github.com/grpc/grpc-go/pull/8123" {
+		t.Errorf("third row = %v", got)
+	}
+	h.press("k", "o")
+	if got := f.openedURLs(); got[1] != "https://github.com/prometheus/prometheus/pull/15001" {
+		t.Errorf("after k = %v", got)
+	}
+}
+
+func TestBackgroundColorMessageRetheme(t *testing.T) {
+	h := newTestModel(t, (&fakes{}).sources())
+	before := h.view()
+	h.send(tea.BackgroundColorMsg{Color: lightColor{}})
+	if h.view() != before {
+		t.Error("changing the theme changed the text")
+	}
+	h.send(tea.BackgroundColorMsg{Color: darkColor{}})
+	if h.view() != before {
+		t.Error("changing the theme changed the text")
+	}
+}
+
+type lightColor struct{}
+
+func (lightColor) RGBA() (r, g, b, a uint32) { return 0xffff, 0xffff, 0xffff, 0xffff }
+
+type darkColor struct{}
+
+func (darkColor) RGBA() (r, g, b, a uint32) { return 0, 0, 0, 0xffff }
+
+func TestViewRequestsAltScreen(t *testing.T) {
+	h := newTestModel(t, (&fakes{}).sources())
+	if !h.m.View().AltScreen {
+		t.Error("view does not request the alternate screen")
+	}
+}
+
+func TestInitRequestsBackgroundColor(t *testing.T) {
+	m := New(context.Background(), (&fakes{}).sources(), Options{})
+	var kinds []string
+	for _, msg := range (&harness{t: t}).collect(m.Init()) {
+		kinds = append(kinds, fmt.Sprintf("%T", msg))
+	}
+	if !slices.Contains(kinds, "tea.backgroundColorMsg") {
+		t.Errorf("Init did not request the background colour; it produced %v", kinds)
+	}
+}
+
+func TestNoColorAndDumbTerminalsFallBackToPlain(t *testing.T) {
+	render := func(env ...string) string {
+		var sb strings.Builder
+		w := &colorprofile.Writer{Forward: &sb, Profile: colorprofile.Env(env)}
+		th := newTheme(true)
+		_, _ = w.WriteString(th.onYou.Render("ON YOU") + " " + th.title.Render("dibs"))
+		return sb.String()
+	}
+	if got := render("TERM=xterm-256color", "COLORTERM=truecolor"); !strings.Contains(got, "\x1b[") {
+		t.Errorf("a colour terminal got no styling: %q", got)
+	}
+	for _, env := range [][]string{
+		{"TERM=xterm-256color", "NO_COLOR=1"},
+		{"TERM=dumb"},
+	} {
+		got := render(env...)
+		if strings.Contains(got, "38;") || strings.Contains(got, "48;") || strings.Contains(got, "\x1b[3") {
+			t.Errorf("env %v still emits colour: %q", env, got)
+		}
+		if env[len(env)-1] == "TERM=dumb" && strings.Contains(got, "\x1b") {
+			t.Errorf("dumb terminal got escapes: %q", got)
+		}
+	}
+}
+
+func TestNilNowFallsBackToWallClock(t *testing.T) {
+	src := (&fakes{}).sources()
+	src.Now = nil
+	m := New(context.Background(), src, Options{User: "alice"})
+	m.Update(tea.WindowSizeMsg{Width: 100, Height: 30})
+	if !strings.Contains(ansi.Strip(m.View().Content), "dibs") {
+		t.Error("model without Now does not render")
+	}
+}
+
+// col is the display column at which byte offset i of line falls.
+func col(line string, i int) int { return ansi.StringWidth(line[:i]) }
+
+func distinct(vals ...int) int {
+	seen := map[int]bool{}
+	for _, v := range vals {
+		seen[v] = true
+	}
+	return len(seen)
+}
+
+var ageCell = regexp.MustCompile(`  (\d+[dhm])(  |$)`)
+
+func TestColumnsAlignAcrossRows(t *testing.T) {
+	f := &fakes{mineFn: func(int) (mine.Report, error) { return layoutReport(), nil }}
+	reasons := []string{"merge conflict", "approved —", "review requested", "could not inspect"}
+	for _, w := range []int{140, 100, 72} {
+		h := newTestModel(t, f.sources())
+		h.resize(w, 30)
+
+		// My PRs: repo#n and REASON start at one offset, and the right-aligned
+		// AGE ends at one offset, whatever its digit count.
+		var repos, starts, ends []int
+		for _, l := range strings.Split(h.view(), "\n") {
+			var r int
+			for _, n := range reasons {
+				if i := strings.Index(l, n); i >= 0 {
+					starts = append(starts, col(l, i))
+					m := ageCell.FindStringSubmatchIndex(l[i:])
+					if m != nil { // the row that could not be inspected has no age
+						ends = append(ends, col(l, i+m[3]))
+					}
+					r = strings.Index(l, "/")
+					repos = append(repos, col(l, strings.LastIndex(l[:r], " ")+1))
+				}
+			}
+		}
+		if len(starts) != 4 || distinct(repos...) != 1 || len(ends) != 3 || distinct(starts...) != 1 || distinct(ends...) != 1 {
+			t.Errorf("%d wide: repo %v reason %v age end %v:\n%s", w, repos, starts, ends, h.view())
+		}
+
+		// Review requests: by and updated start at one offset on every row, and
+		// the age ends at one offset even when its digit count differs.
+		h.press("3")
+		var bys, upds, rends []int
+		for _, l := range strings.Split(h.view(), "\n") {
+			if i := strings.Index(l, "updated"); i >= 0 {
+				upds = append(upds, col(l, i))
+				bys = append(bys, col(l, strings.Index(l, "by @")))
+				rends = append(rends, ansi.StringWidth(strings.TrimRight(l, " ")))
+			}
+		}
+		if len(upds) != 3 || distinct(bys...) != 1 || distinct(upds...) != 1 || distinct(rends...) != 1 {
+			t.Errorf("%d wide: by %v updated %v end %v:\n%s", w, bys, upds, rends, h.view())
+		}
+	}
+}
+
+func TestReasonOutranksTitle(t *testing.T) {
+	f := &fakes{mineFn: func(int) (mine.Report, error) { return layoutReport(), nil }}
+	h := newTestModel(t, f.sources())
+	reasons := []string{"merge conflict — rebase on the base branch", "approved — waiting to merge; CI pending"}
+	h.resize(140, 30)
+	h.contains(append(reasons, "db: reject a file truncated")...)
+	// Too narrow for a 12-cell title: the title goes first, every reason stays whole.
+	h.resize(100, 30)
+	h.contains(reasons...)
+	h.lacks("db: reject", "…")
+	// Only when even that does not fit is a reason truncated.
+	h.resize(72, 20)
+	h.lacks("db: reject")
+	h.contains("…")
+}
