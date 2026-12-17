@@ -4,6 +4,7 @@ package github
 
 import (
 	"fmt"
+	"net/url"
 	"regexp"
 	"strconv"
 	"strings"
@@ -21,6 +22,7 @@ var (
 	refURL   = regexp.MustCompile(`^(?:https?://)?github\.com/([\w.-]+/[\w.-]+)/(?:issues|pull)/(\d+)(?:[/?#].*)?$`)
 	refShort = regexp.MustCompile(`^([\w.-]+/[\w.-]+)#(\d+)$`)
 	repoName = regexp.MustCompile(`^[\w.-]+/[\w.-]+$`)
+	fileURL  = regexp.MustCompile(`^(?:https?://)?github\.com/([\w.-]+/[\w.-]+)/(?:blob|tree)/([^/]+)/(.+)$`)
 )
 
 // ParseIssueRef accepts "https://github.com/o/r/issues/12", "o/r#12", or ["o/r", "12"].
@@ -42,6 +44,43 @@ func ParseIssueRef(args []string) (IssueRef, error) {
 		return IssueRef{}, fmt.Errorf("cannot parse issue %q: want a URL, owner/repo#N, or owner/repo N", strings.Join(args, " "))
 	}
 	return IssueRef{Repo: repo, Number: n}, nil
+}
+
+// ParseFileRef accepts ["owner/repo", "path"] or a single GitHub blob/tree
+// URL such as "https://github.com/o/r/blob/main/a/b.go". The branch or tag
+// in a URL is taken to be its first path segment.
+func ParseFileRef(args []string) (repo, path string, err error) {
+	fail := func() (string, string, error) {
+		return "", "", fmt.Errorf("cannot parse file %q: want owner/repo <path> or a github.com blob/tree URL", strings.Join(args, " "))
+	}
+	switch len(args) {
+	case 1:
+		m := fileURL.FindStringSubmatch(strings.TrimSpace(args[0]))
+		if m == nil {
+			return fail()
+		}
+		repo, path = m[1], m[3]
+		// Drop any query or fragment.
+		if i := strings.IndexAny(path, "?#"); i >= 0 {
+			path = path[:i]
+		}
+		if path, err = url.PathUnescape(path); err != nil {
+			return fail()
+		}
+	case 2:
+		repo, err = ParseRepo(args[0])
+		if err != nil {
+			return fail()
+		}
+		path = strings.TrimSpace(args[1])
+	default:
+		return fail()
+	}
+	path = strings.Trim(path, "/")
+	if !repoName.MatchString(repo) || path == "" {
+		return fail()
+	}
+	return repo, path, nil
 }
 
 // ParseRepo accepts "owner/repo" or a github.com repository URL.

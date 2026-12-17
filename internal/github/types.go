@@ -4,6 +4,7 @@ package github
 
 import (
 	"context"
+	"encoding/base64"
 	"fmt"
 	"net/url"
 	"strconv"
@@ -141,6 +142,25 @@ type Review struct {
 	SubmittedAt time.Time `json:"submitted_at"`
 }
 
+// Commit is one commit from the list-commits endpoint. Author is nil when
+// GitHub cannot map the commit to an account.
+type Commit struct {
+	SHA    string `json:"sha"`
+	Author *User  `json:"author"`
+	Commit struct {
+		Author struct {
+			Date time.Time `json:"date"`
+		} `json:"author"`
+	} `json:"commit"`
+}
+
+// PullRequest is a pull request as returned for a commit.
+type PullRequest struct {
+	Number   int        `json:"number"`
+	User     User       `json:"user"`
+	MergedAt *time.Time `json:"merged_at"` // nil when not merged
+}
+
 // SearchResult is a page of issue search results.
 type SearchResult struct {
 	TotalCount int     `json:"total_count"`
@@ -189,4 +209,55 @@ func (c *Client) Timeline(ctx context.Context, fullName string, number int) ([]T
 // Reviews returns the reviews on a pull request (first page only; the earliest review is what matters).
 func (c *Client) Reviews(ctx context.Context, fullName string, number int) ([]Review, error) {
 	return GetAll[Review](ctx, c, fmt.Sprintf("repos/%s/pulls/%d/reviews", fullName, number), nil, 1)
+}
+
+// Contents fetches and decodes a file from a repository. It returns
+// ErrNotFound when the path does not exist.
+func (c *Client) Contents(ctx context.Context, fullName, path string) ([]byte, error) {
+	parts := strings.Split(strings.Trim(path, "/"), "/")
+	for i, p := range parts {
+		parts[i] = url.PathEscape(p)
+	}
+	var resp struct {
+		Content  string `json:"content"`
+		Encoding string `json:"encoding"`
+	}
+	if err := c.Get(ctx, fmt.Sprintf("repos/%s/contents/%s", fullName, strings.Join(parts, "/")), nil, &resp); err != nil {
+		return nil, err
+	}
+	if resp.Content == "" {
+		return nil, nil
+	}
+	if resp.Encoding != "" && resp.Encoding != "base64" {
+		return nil, fmt.Errorf("github: unsupported content encoding %q for %s", resp.Encoding, path)
+	}
+	cleaned := strings.NewReplacer("\n", "", "\r", "").Replace(resp.Content)
+	decoded, err := base64.StdEncoding.DecodeString(cleaned)
+	if err != nil {
+		if raw, rawErr := base64.RawStdEncoding.DecodeString(cleaned); rawErr == nil {
+			return raw, nil
+		}
+		return nil, fmt.Errorf("github: decoding contents of %s: %w", path, err)
+	}
+	return decoded, nil
+}
+
+// Commits returns the first page (up to 100) of commits touching path since
+// the given time.
+func (c *Client) Commits(ctx context.Context, fullName, path string, since time.Time) ([]Commit, error) {
+	q := url.Values{
+		"path":     {path},
+		"since":    {since.Format(time.RFC3339)},
+		"per_page": {"100"},
+	}
+	var commits []Commit
+	err := c.Get(ctx, "repos/"+fullName+"/commits", q, &commits)
+	return commits, err
+}
+
+// CommitPulls returns the pull requests associated with a commit.
+func (c *Client) CommitPulls(ctx context.Context, fullName, sha string) ([]PullRequest, error) {
+	var prs []PullRequest
+	err := c.Get(ctx, fmt.Sprintf("repos/%s/commits/%s/pulls", fullName, sha), nil, &prs)
+	return prs, err
 }

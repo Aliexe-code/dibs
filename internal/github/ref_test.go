@@ -31,6 +31,47 @@ func TestParseIssueRef(t *testing.T) {
 	}
 }
 
+func TestParseFileRef(t *testing.T) {
+	ok := []struct {
+		args     []string
+		wantRepo string
+		wantPath string
+	}{
+		{[]string{"o/r", "a/b.go"}, "o/r", "a/b.go"},
+		{[]string{"o/r", "/a/b.go/"}, "o/r", "a/b.go"},
+		{[]string{"https://github.com/o/r/blob/main/server/kv.go"}, "o/r", "server/kv.go"},
+		{[]string{"https://github.com/o/r/tree/main/internal/freelist"}, "o/r", "internal/freelist"},
+		{[]string{"github.com/o/r/blob/v1.0/x.go"}, "o/r", "x.go"},
+		{[]string{"https://github.com/o/r/blob/main/a/b.go#L10"}, "o/r", "a/b.go"},
+		{[]string{"https://github.com/o/r/blob/main/docs/my%20file.md"}, "o/r", "docs/my file.md"},
+	}
+	for _, tt := range ok {
+		repo, path, err := ParseFileRef(tt.args)
+		if err != nil || repo != tt.wantRepo || path != tt.wantPath {
+			t.Errorf("ParseFileRef(%q) = %q, %q, %v; want %q, %q", tt.args, repo, path, err, tt.wantRepo, tt.wantPath)
+		}
+	}
+	bad := [][]string{
+		nil,
+		{},
+		{"o/r"},
+		{"o/r", "a/b.go", "extra"},
+		{"bad", "a/b.go"},
+		{"o/r", ""},
+		{"o/r", "/"},
+		{"https://github.com/o/r/blob/main"},
+		{"https://github.com/o/r/blob/main/"},
+		{"https://gitlab.com/o/r/blob/main/x.go"},
+		{"https://github.com/o/r/issues/1"},
+		{"a/b/c", "x.go"},
+	}
+	for _, args := range bad {
+		if _, _, err := ParseFileRef(args); err == nil {
+			t.Errorf("ParseFileRef(%q) succeeded, want error", args)
+		}
+	}
+}
+
 func TestParseRepo(t *testing.T) {
 	for in, want := range map[string]string{
 		"etcd-io/bbolt":                     "etcd-io/bbolt",
