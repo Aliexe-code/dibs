@@ -26,6 +26,11 @@ import (
 // DefaultBaseURL is the public GitHub API.
 const DefaultBaseURL = "https://api.github.com"
 
+const (
+	defaultMaxIdleConns        = 32
+	defaultMaxIdleConnsPerHost = 8
+)
+
 // ErrNotFound is returned when the API answers 404.
 var ErrNotFound = errors.New("not found")
 
@@ -123,10 +128,17 @@ func (c *Client) clock() time.Time {
 
 // New returns a client for the public API with the given token (may be empty).
 func New(token string) *Client {
+	transport := http.DefaultTransport
+	if base, ok := transport.(*http.Transport); ok {
+		optimized := base.Clone()
+		optimized.MaxIdleConns = defaultMaxIdleConns
+		optimized.MaxIdleConnsPerHost = defaultMaxIdleConnsPerHost
+		transport = optimized
+	}
 	return &Client{
 		BaseURL:    DefaultBaseURL,
 		Token:      token,
-		HTTP:       &http.Client{Timeout: 30 * time.Second},
+		HTTP:       &http.Client{Timeout: 30 * time.Second, Transport: transport},
 		MaxRetries: 3,
 		MaxWait:    90 * time.Second,
 		sleep:      sleepCtx,
