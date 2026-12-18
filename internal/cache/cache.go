@@ -158,7 +158,11 @@ type file struct {
 }
 
 func (s *Store) path(identity, rawURL string) string {
-	return filepath.Join(s.dir, Key(identity, rawURL)+entrySuffix)
+	return s.pathForKey(Key(identity, rawURL))
+}
+
+func (s *Store) pathForKey(key string) string {
+	return filepath.Join(s.dir, key+entrySuffix)
 }
 
 func (s *Store) now() time.Time {
@@ -175,12 +179,12 @@ func (s *Store) Lookup(identity, rawURL string) (github.CachedResponse, bool, bo
 	if class == NoStore {
 		return github.CachedResponse{}, false, false
 	}
-	path := s.path(identity, rawURL)
+	key := Key(identity, rawURL)
+	path := s.pathForKey(key)
 	fi, err := os.Stat(path)
 	if err != nil {
 		return github.CachedResponse{}, false, false
 	}
-	key := Key(identity, rawURL)
 	s.mu.Lock()
 	if entry, ok := s.mem[key]; ok && entry.size == fi.Size() && entry.modTime.Equal(fi.ModTime()) {
 		s.mu.Unlock()
@@ -226,7 +230,8 @@ func (s *Store) Store(identity, rawURL string, r github.CachedResponse) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	s.scanLocked()
-	dest := s.path(identity, rawURL)
+	key := Key(identity, rawURL)
+	dest := s.pathForKey(key)
 	var old int64
 	if fi, err := os.Stat(dest); err == nil {
 		old = fi.Size()
@@ -237,9 +242,9 @@ func (s *Store) Store(identity, rawURL string, r github.CachedResponse) {
 	s.size += int64(len(data)) - old
 	s.evictLocked()
 	if fi, err := os.Stat(dest); err == nil {
-		s.rememberLocked(Key(identity, rawURL), r, fi.Size(), fi.ModTime())
+		s.rememberLocked(key, r, fi.Size(), fi.ModTime())
 	} else {
-		delete(s.mem, Key(identity, rawURL))
+		delete(s.mem, key)
 	}
 }
 
