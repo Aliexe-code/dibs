@@ -326,6 +326,8 @@ It needs a real terminal (stdin and stdout); otherwise it prints
 
 From any row or detail view, `r` shows the repo's contribution rules (`dibs rules`) and `h` its
 health (`dibs health`). Both scroll, are cached for the session, and `R` fetches them again.
+`g` does the same for any issue or repo, not just the row you are on (see
+[Going to an issue or repo](#going-to-an-issue-or-repo)).
 
 ```text
  dibs · alice · org:etcd-io --label "good first issue"
@@ -336,7 +338,7 @@ health (`dibs health`). Both scroll, are cached for the session, and `R` fetches
   FREE         kubernetes/kubernetes#99999  146d  120 comments  kubelet: stop leaking a goroutine i…
 
  scanned 42 issues · kept 3 · dropped: HAS-OPEN-PR 20, CLAIMED 15, TRACKING 3 · errors 1
-s search • enter details • o open • / filter • R refresh • ? help • q quit • y copy • r rules …
+s search • enter details • o open • g go to • r rules • h health • R refresh • ? help …
 ```
 
 | Key | Action |
@@ -351,6 +353,7 @@ s search • enter details • o open • / filter • R refresh • ? help • 
 | `y` | copy the selected link (OSC 52, works over SSH in most terminals) |
 | `s` | type a new search (Find); `enter` runs it, `esc` cancels |
 | `S` | save the current search under a name (Find) |
+| `g` | jump to an issue by URL or `owner/repo#123`, or a repo by URL or `owner/repo` |
 | `↑` `↓` in the search prompt | pick a saved or recent search; `ctrl+d` makes it the default, `ctrl+x` deletes it |
 | `R` | refresh what is on screen |
 | `F` | retry the Find issues that failed to load (Find, when some failed) |
@@ -387,6 +390,29 @@ When you start `dibs tui`, the Find search is the first of these that exists:
 5. otherwise the Find tab opens the search prompt with an example.
 
 `--search` cannot be combined with scopes.
+
+#### Going to an issue or repo
+
+`g`, from any tab or view, opens a one-line "go to" prompt:
+
+- an issue or PR URL, or `owner/repo#123`, opens the issue's details, the full
+  `dibs check` report (verdict, advice, claims, linked PRs and recent comments);
+- a GitHub repo URL, or `owner/repo`, opens the repo's contribution rules; `h`
+  switches to its health, as from a row.
+
+```text
+go to  https://github.com/etcd-io/bbolt/issues/1400
+go to  etcd-io/bbolt#1400
+go to  https://github.com/etcd-io/bbolt
+go to  etcd-io/bbolt
+```
+
+The input is trimmed, and a trailing `.git` or `/` is ignored. Anything else shows
+the reason under the prompt and keeps the text so you can fix it. `enter` opens the
+target, and `esc` cancels the prompt or, once open, returns to where you were.
+Pasting a full URL works. The prompt remembers the last 10 targets: `↑` recalls the
+newest first, `↓` walks back, and the history lasts for the session. Repo rules and
+health opened with `g` share the session cache with `r` and `h`.
 
 Saved and recent searches are kept in `dibs/config.json` under your user config directory:
 

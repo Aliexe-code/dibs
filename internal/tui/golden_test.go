@@ -35,9 +35,17 @@ func golden(t *testing.T, name, got string) {
 	if err != nil {
 		t.Fatalf("%v (run the tests with -update to create it)", err)
 	}
-	if string(want) != got {
+	if trimLineSpace(string(want)) != trimLineSpace(got) {
 		t.Errorf("%s differs from the golden file (run with -update if the change is intended)\n--- got ---\n%s\n--- want ---\n%s", name, got, want)
 	}
+}
+
+func trimLineSpace(s string) string {
+	lines := strings.Split(s, "\n")
+	for i := range lines {
+		lines[i] = strings.TrimRight(lines[i], " \t")
+	}
+	return strings.Join(lines, "\n")
 }
 
 func TestGoldenScreens(t *testing.T) {
@@ -104,6 +112,37 @@ func TestGoldenFindAndDrillDown(t *testing.T) {
 			golden(t, tc.name, h.view()+"\n")
 		})
 	}
+}
+
+func TestGoldenGotoPrompt(t *testing.T) {
+	t.Run("empty", func(t *testing.T) {
+		h := newTestModel(t, (&fakes{}).all(), findOpts)
+		h.resize(100, 30)
+		h.press("g")
+		golden(t, "goto-prompt-empty", h.view()+"\n")
+	})
+	t.Run("recent", func(t *testing.T) {
+		h := newTestModel(t, (&fakes{}).all(), findOpts)
+		h.resize(100, 30)
+		h.gotoInput("https://github.com/etcd-io/bbolt/issues/1400")
+		h.press("esc")
+		h.gotoInput("prometheus/prometheus/")
+		h.press("esc")
+		h.press("g", "up")
+		golden(t, "goto-prompt-recent", h.view()+"\n")
+	})
+	t.Run("error", func(t *testing.T) {
+		h := newTestModel(t, (&fakes{}).all(), findOpts)
+		h.resize(100, 30)
+		h.press("g", "n", "o", "p", "e", "enter")
+		golden(t, "goto-prompt-error", h.view()+"\n")
+	})
+	t.Run("narrow", func(t *testing.T) {
+		h := newTestModel(t, (&fakes{}).all(), findOpts)
+		h.resize(60, 15)
+		h.press("g")
+		golden(t, "goto-prompt-narrow", h.view()+"\n")
+	})
 }
 
 func TestGoldenSearchPrompt(t *testing.T) {

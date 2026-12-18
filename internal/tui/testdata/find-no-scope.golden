@@ -1,10 +1,9 @@
  dibs · alice
  1 My PRs · 2 Find · 3 Review requests · 4 Watch
-                                                                                                    
-  Nothing to search yet. Start dibs with a scope, for example:                                      
-                                                                                                    
-    dibs tui org:etcd-io --label "good first issue"                                                 
-                                                                                                    
+
+  Nothing to search yet. Start dibs with a scope, for example:
+
+    dibs tui org:etcd-io --label "good first issue"
 
 
 
@@ -26,5 +25,6 @@
 
 
 
- 
-1-4 switch tab • R refresh • ? help • q quit
+
+
+g go to • 1-4 switch tab • R refresh • ? help • q quit
