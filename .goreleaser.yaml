@@ -37,3 +37,28 @@ release:
   # the binaries. Re-running for a tag replaces its old binaries.
   mode: keep-existing
   replace_existing_artifacts: true
+
+# Homebrew cask in https://github.com/Aliexe-code/homebrew-tap, so people can
+# run `brew install Aliexe-code/tap/dibs` on macOS and Linux. The workflow
+# pushes over SSH with a deploy key, because its GITHUB_TOKEN cannot write to
+# another repository.
+homebrew_casks:
+  - name: dibs
+    directory: Casks
+    homepage: https://github.com/Aliexe-code/dibs
+    description: Find open source issues that are actually free, and communities that welcome you.
+    commit_msg_template: "dibs {{ .Tag }}"
+    repository:
+      owner: Aliexe-code
+      name: homebrew-tap
+      branch: main
+      git:
+        url: git@github.com:Aliexe-code/homebrew-tap.git
+        private_key: "{{ .Env.HOMEBREW_TAP_DEPLOY_KEY }}"
+    hooks:
+      post:
+        # The binaries are not signed, so macOS Gatekeeper would block them.
+        install_steps: |
+          on_macos do
+            run "/usr/bin/xattr", args: ["-dr", "com.apple.quarantine", "{{ .StagedPath }}/dibs"]
+          end
