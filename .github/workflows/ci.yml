@@ -24,3 +24,75 @@ jobs:
         run: go test -race -count=1 ./...
       - name: build
         run: go build ./cmd/dibs
+
+  install:
+    name: install (${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-latest, windows-latest]
+    env:
+      GITHUB_TOKEN: ${{ github.token }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: shellcheck
+        if: matrix.os == 'ubuntu-latest'
+        run: shellcheck -s sh install.sh
+
+      - name: install latest (unix)
+        if: runner.os != 'Windows'
+        run: |
+          export DIBS_INSTALL_DIR="$RUNNER_TEMP/dibs-bin"
+          sh ./install.sh
+          "$DIBS_INSTALL_DIR/dibs" version | grep -E '^dibs v[0-9]'
+          # second run proves re-install and upgrade work
+          sh ./install.sh
+          "$DIBS_INSTALL_DIR/dibs" version | grep -E '^dibs v[0-9]'
+
+      - name: install pinned version (unix)
+        if: runner.os != 'Windows'
+        run: |
+          export DIBS_INSTALL_DIR="$RUNNER_TEMP/dibs-bin-pinned"
+          DIBS_VERSION=v0.4.0 sh ./install.sh
+          "$DIBS_INSTALL_DIR/dibs" version | grep 'v0.4.0'
+          DIBS_VERSION=0.4.0 sh ./install.sh
+          "$DIBS_INSTALL_DIR/dibs" version | grep 'v0.4.0'
+
+      - name: install latest with pwsh (windows)
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          $env:DIBS_INSTALL_DIR = "$env:RUNNER_TEMP\dibs-bin"
+          pwsh -NoProfile -File ./install.ps1
+          if ($LASTEXITCODE -ne 0) { exit 1 }
+          $out = & "$env:RUNNER_TEMP\dibs-bin\dibs.exe" version
+          Write-Host $out
+          if ($out -notmatch '^dibs v\d') { throw "unexpected version output: $out" }
+          # second run proves re-install and upgrade work
+          pwsh -NoProfile -File ./install.ps1
+          if ($LASTEXITCODE -ne 0) { exit 1 }
+
+      - name: install latest with Windows PowerShell 5.1 (windows)
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          $env:DIBS_INSTALL_DIR = "$env:RUNNER_TEMP\dibs-bin-ps51"
+          powershell -NoProfile -ExecutionPolicy Bypass -File ./install.ps1
+          if ($LASTEXITCODE -ne 0) { exit 1 }
+          $out = & "$env:RUNNER_TEMP\dibs-bin-ps51\dibs.exe" version
+          Write-Host $out
+          if ($out -notmatch '^dibs v\d') { throw "unexpected version output: $out" }
+
+      - name: install pinned version (windows)
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          $env:DIBS_INSTALL_DIR = "$env:RUNNER_TEMP\dibs-bin-pinned"
+          $env:DIBS_VERSION = 'v0.4.0'
+          pwsh -NoProfile -File ./install.ps1
+          if ($LASTEXITCODE -ne 0) { exit 1 }
+          $out = & "$env:RUNNER_TEMP\dibs-bin-pinned\dibs.exe" version
+          Write-Host $out
+          if ($out -notmatch 'v0\.4\.0') { throw "unexpected version output: $out" }
