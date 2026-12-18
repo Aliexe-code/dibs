@@ -39,6 +39,10 @@ import (
 // feature in the UI.
 type Sources struct {
 	Mine func(ctx context.Context) (mine.Report, error) // own PRs + review requests
+	// MineProgress may emit snapshots from the search result through row
+	// enrichment. A nil callback is never passed; the final returned report is
+	// also delivered as the last snapshot.
+	MineProgress func(ctx context.Context, emit func(mine.Report)) (mine.Report, error)
 	// Find runs q. It may call progress (from any goroutine, but never
 	// concurrently with itself) to report how far the scan has got; the UI
 	// never makes it wait.
@@ -119,6 +123,18 @@ type mineLoaded struct {
 	seq int
 	rep mine.Report
 	err error
+}
+
+type mineProgressUpdate struct {
+	rep  mine.Report
+	err  error
+	done bool
+}
+
+type mineProgressMsg struct {
+	seq    int
+	ch     <-chan mineProgressUpdate
+	update mineProgressUpdate
 }
 
 // findLoaded is the result of one load of Sources.Find (or of a retry of its
@@ -432,16 +448,44 @@ func (m *model) withSpinner(run tea.Cmd, wasBusy bool) tea.Cmd {
 
 // loadMine starts a load. The result carries the new sequence number.
 func (m *model) loadMine() tea.Cmd {
-	if m.src.Mine == nil {
+	if m.src.Mine == nil && m.src.MineProgress == nil {
 		return nil
 	}
 	m.seq++
-	seq, ctx, fetch, wasBusy := m.seq, m.ctx, m.src.Mine, m.busy()
+	seq, ctx, wasBusy := m.seq, m.ctx, m.busy()
 	m.load.loading, m.load.err = true, nil
+	if m.src.MineProgress != nil {
+		ch := make(chan mineProgressUpdate, 1)
+		go func() {
+			rep, err := m.src.MineProgress(ctx, func(rep mine.Report) {
+				select {
+				case ch <- mineProgressUpdate{rep: rep}:
+				case <-ctx.Done():
+				}
+			})
+			select {
+			case ch <- mineProgressUpdate{rep: rep, err: err, done: true}:
+			case <-ctx.Done():
+			}
+			close(ch)
+		}()
+		return m.withSpinner(waitMineProgress(seq, ch), wasBusy)
+	}
+	fetch := m.src.Mine
 	return m.withSpinner(func() tea.Msg {
 		rep, err := fetch(ctx)
 		return mineLoaded{seq: seq, rep: rep, err: err}
 	}, wasBusy)
+}
+
+func waitMineProgress(seq int, ch <-chan mineProgressUpdate) tea.Cmd {
+	return func() tea.Msg {
+		update, ok := <-ch
+		if !ok {
+			return mineProgressMsg{seq: seq, update: mineProgressUpdate{done: true}}
+		}
+		return mineProgressMsg{seq: seq, ch: ch, update: update}
+	}
 }
 
 // loadFind starts a load of the Find tab for the current search.
@@ -871,6 +915,8 @@ func (m *model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		cmd = tea.Batch(cmds...)
 	case mineLoaded:
 		cmd = m.onMineLoaded(msg)
+	case mineProgressMsg:
+		cmd = m.onMineProgress(msg)
 	case findLoaded:
 		cmd = m.onFindLoaded(msg)
 	case findProgressMsg:
@@ -936,6 +982,32 @@ func (m *model) onMineLoaded(msg mineLoaded) tea.Cmd {
 		route(tabMine, setItems(&m.mineList, &m.th, m.src.Now, prItems(msg.rep.Mine))),
 		route(tabReview, setItems(&m.reviewList, &m.th, m.src.Now, reviewItems(msg.rep.ReviewRequested))),
 	)
+}
+
+func (m *model) onMineProgress(msg mineProgressMsg) tea.Cmd {
+	if msg.seq != m.seq {
+		return nil
+	}
+	if msg.update.err != nil {
+		m.load.loading = false
+		m.load.err = msg.update.err
+		return nil
+	}
+	m.rep = msg.update.rep
+	// A progressive snapshot is already renderable even while enrichment is
+	// still running; keep the spinner via loading but let the rows show.
+	m.load.loaded, m.load.err = true, nil
+	if msg.update.done {
+		m.load.loading = false
+	}
+	cmd := tea.Batch(
+		route(tabMine, setItems(&m.mineList, &m.th, m.src.Now, prItems(msg.update.rep.Mine))),
+		route(tabReview, setItems(&m.reviewList, &m.th, m.src.Now, reviewItems(msg.update.rep.ReviewRequested))),
+	)
+	if !msg.update.done && msg.ch != nil {
+		cmd = tea.Batch(cmd, waitMineProgress(msg.seq, msg.ch))
+	}
+	return cmd
 }
 
 func (m *model) onFindLoaded(msg findLoaded) tea.Cmd {
