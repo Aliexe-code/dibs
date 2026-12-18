@@ -204,7 +204,7 @@ func run(t *testing.T, f *fakeGitHub, opts Options) Report {
 }
 
 func TestRunSearchQueriesAreExact(t *testing.T) {
-	f := &fakeGitHub{}
+	f := &fakeGitHub{own: []github.Issue{issue("o/r", 1, "t", "alice", ago(1))}, prs: map[string]*prData{"o/r#1": newPR(1)}}
 	run(t, f, Options{User: "alice", Limit: 25})
 	want := []string{
 		"is:pr is:open author:alice archived:false sort:updated-desc|25",
@@ -212,6 +212,32 @@ func TestRunSearchQueriesAreExact(t *testing.T) {
 	}
 	if !reflect.DeepEqual(f.searches, want) {
 		t.Errorf("searches = %q, want %q", f.searches, want)
+	}
+}
+
+func TestRunProgressReportsSearchAndEnrichment(t *testing.T) {
+	f := &fakeGitHub{own: []github.Issue{issue("o/r", 1, "t", "alice", ago(1))}, prs: map[string]*prData{"o/r#1": newPR(1)}}
+	var mu sync.Mutex
+	var snapshots []Report
+	got, err := Run(context.Background(), f.client(t), Options{User: "alice", Progress: func(rep Report) {
+		mu.Lock()
+		snapshots = append(snapshots, rep)
+		mu.Unlock()
+	}}, testNow)
+	if err != nil {
+		t.Fatalf("Run: %v", err)
+	}
+	if len(snapshots) < 2 {
+		t.Fatalf("progress snapshots = %d, want search plus enrichment", len(snapshots))
+	}
+	if len(snapshots[0].Mine) != len(got.Mine) {
+		t.Fatalf("initial rows = %d, want %d", len(snapshots[0].Mine), len(got.Mine))
+	}
+	if snapshots[0].Mine[0].Status.Reason != "loading…" {
+		t.Fatalf("initial status = %q, want loading", snapshots[0].Mine[0].Status.Reason)
+	}
+	if snapshots[len(snapshots)-1].Mine[0].Status.Reason == "loading…" {
+		t.Fatal("final snapshot still has loading status")
 	}
 }
 

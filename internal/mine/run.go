@@ -8,6 +8,7 @@ import (
 	"regexp"
 	"sort"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/Aliexe-code/dibs/internal/github"
@@ -25,8 +26,9 @@ var validUser = regexp.MustCompile(`^[A-Za-z0-9-]+$`)
 
 // Options controls Run.
 type Options struct {
-	User  string // GitHub login; empty means the authenticated user (Client.Me)
-	Limit int    // max own PRs to inspect; <=0 means 50, capped at 100
+	User     string       // GitHub login; empty means the authenticated user (Client.Me)
+	Limit    int          // max own PRs to inspect; <=0 means 50, capped at 100
+	Progress func(Report) // optional snapshots, from the search result through enrichment
 }
 
 // PR is one of your open pull requests and whose turn it is.
@@ -97,14 +99,34 @@ func Run(ctx context.Context, c *github.Client, opts Options, now time.Time) (Re
 	}
 
 	prs := make([]PR, len(items))
+	for i, it := range items {
+		repo, _ := it.Repo()
+		prs[i] = PR{Repo: repo, Number: it.Number, Title: it.Title, URL: it.HTMLURL, Updated: it.UpdatedAt,
+			Status: Status{On: OnUnknown, Reason: "loading…"}}
+	}
+	emit := func(values []PR) {
+		if opts.Progress == nil {
+			return
+		}
+		snapshot := rep
+		snapshot.Mine = append([]PR(nil), values...)
+		sortPRs(snapshot.Mine)
+		opts.Progress(snapshot)
+	}
+	emit(prs)
 	failed := make([]bool, len(items))
+	var progressMu sync.Mutex
 	par.ForEach(len(items), concurrency, func(i int) {
 		pr, err := inspect(ctx, c, items[i], now, gate)
 		if err != nil {
 			failed[i] = true
 			pr.Status = Status{On: OnUnknown, Reason: "lookup failed: " + err.Error()}
 		}
+		progressMu.Lock()
 		prs[i] = pr
+		snapshot := append([]PR(nil), prs...)
+		progressMu.Unlock()
+		emit(snapshot)
 	})
 	if err := ctx.Err(); err != nil {
 		return Report{}, err
@@ -127,6 +149,7 @@ func Run(ctx context.Context, c *github.Client, opts Options, now time.Time) (Re
 	}
 	rep.ReviewRequested = reviewed.asked
 	rep.Notes = append(rep.Notes, reviewed.notes...)
+	emit(rep.Mine)
 	return rep, nil
 }
 

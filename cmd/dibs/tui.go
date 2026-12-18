@@ -162,6 +162,9 @@ func tuiSources(user string, limit int, staleAfter time.Duration, maxRequests in
 		Mine: func(ctx context.Context) (mine.Report, error) {
 			return mine.Run(ctx, client, mine.Options{User: user}, time.Now())
 		},
+		MineProgress: func(ctx context.Context, emit func(mine.Report)) (mine.Report, error) {
+			return mine.Run(ctx, client, mine.Options{User: user, Progress: emit}, time.Now())
+		},
 		Find: func(ctx context.Context, q find.Query, progress func(find.Progress)) (find.Result, error) {
 			return find.Run(ctx, client, q, time.Now(), find.Options{Progress: progress, Retries: 1, MaxRequests: maxRequests})
 		},
