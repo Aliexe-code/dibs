@@ -33,6 +33,25 @@ Or download a prebuilt binary for Linux, macOS or Windows (amd64/arm64) from the
 [releases page](https://github.com/Aliexe-code/dibs/releases), and check it
 against `checksums.txt`.
 
+### Build from source
+
+You need Go 1.26 or newer.
+
+```sh
+git clone https://github.com/Aliexe-code/dibs
+cd dibs
+go install -ldflags "-X main.version=$(git describe --tags --always --dirty)" ./cmd/dibs
+dibs version
+```
+
+`go install` puts the binary in `$(go env GOPATH)/bin` (usually `~/go/bin`), so make sure that
+directory is on your `PATH`. The `-ldflags` part is optional: without it `dibs version` prints the
+version Go derives from the checkout, or `dev`. To try a change without installing it, use
+`go run ./cmd/dibs <command>`, or build to a path outside the repo with
+`go build -o /tmp/dibs ./cmd/dibs`.
+
+Then check your setup with `dibs doctor`: it reports the token, rate limits, cache and terminal.
+
 ## Authentication
 
 `dibs` uses the first of: `$GITHUB_TOKEN`, `$GH_TOKEN`, or the token of a logged-in
@@ -410,7 +429,29 @@ entry is treated as missing. `dibs doctor` reports the cache, and `dibs cache cl
 
 ## Contributing
 
-Issues and PRs are welcome. Please run `go vet ./... && go test -race ./...` before sending a PR.
+Issues and PRs are welcome. Before sending a PR, run the same checks as CI:
+
+```sh
+gofmt -l .                      # must print nothing
+go vet ./...
+go test -race -count=1 ./...
+```
+
+The tests use fake GitHub servers and never touch the network, so they need no token. To see
+coverage for one package, run `go test -cover ./internal/find`. The TUI has golden-file tests in
+`internal/tui/testdata`; after an intended change to the screen, regenerate them with
+`go test ./internal/tui -update` and review the diff.
+
+To try a change against real GitHub without touching your own cache, point the cache at a scratch
+directory (Linux; on macOS use `--no-cache` instead):
+
+```sh
+XDG_CACHE_HOME=/tmp/dibs-cache go run ./cmd/dibs find etcd-io/etcd --label "good first issue"
+```
+
+Core packages use only the Go standard library. Charm (Bubble Tea, Bubbles, Lip Gloss) is allowed
+only in `internal/tui` and `cmd/dibs/tui.go`, and a test enforces this
+(see `docs/adr/0001-tui-on-bubble-tea.md`).
 
 ## License
 
