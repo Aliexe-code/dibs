@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/Aliexe-code/dibs/internal/mine"
+	"github.com/Aliexe-code/dibs/internal/textfmt"
 )
 
 const mineHelp = `Usage: dibs mine [flags]
@@ -89,10 +90,10 @@ func printMine(w io.Writer, rep mine.Report, now time.Time) {
 		fmt.Fprintf(tw, "  %s#%d\t%s\t%s\t%s\n", p.Repo, p.Number, mineTitle(p.Title), p.Status.Reason, last)
 	}
 	for _, p := range onYou {
-		row(p, age(now, p.Status.Since))
+		row(p, textfmt.Age(now, p.Status.Since))
 	}
 	for _, p := range waiting {
-		last := age(now, p.Status.Since)
+		last := textfmt.Age(now, p.Status.Since)
 		if p.Status.Nudge {
 			last += "  ← ping?"
 		}
@@ -140,7 +141,7 @@ func printNotes(w io.Writer, notes []string) {
 
 // mineTitle flattens a title to one line and truncates it to 50 runes.
 func mineTitle(s string) string {
-	return truncate(strings.Join(strings.Fields(s), " "), mineTitleWidth)
+	return truncate(textfmt.OneLine(s), mineTitleWidth)
 }
 
 func plural(n int) string {
@@ -148,16 +149,4 @@ func plural(n int) string {
 		return ""
 	}
 	return "s"
-}
-
-// age formats how long ago t was, compactly: 45m, 3h, 12d.
-func age(now, t time.Time) string {
-	d := now.Sub(t)
-	switch {
-	case d < time.Hour:
-		return fmt.Sprintf("%dm", max(int(d.Minutes()), 0))
-	case d < 24*time.Hour:
-		return fmt.Sprintf("%dh", int(d.Hours()))
-	}
-	return fmt.Sprintf("%dd", int(d.Hours()/24))
 }

@@ -11,6 +11,7 @@ import (
 	"github.com/charmbracelet/x/ansi"
 
 	"github.com/Aliexe-code/dibs/internal/mine"
+	"github.com/Aliexe-code/dibs/internal/textfmt"
 )
 
 // headerHeight is the title line plus the tab bar.
@@ -134,24 +135,18 @@ func (m *model) detailView(d detail) string {
 			m.th.label.Render(fit(label, detailLabelWidth))+" ",
 			lipgloss.NewStyle().Width(valueW).Render(value))
 	}
-	sideStyle := m.th.waiting
-	switch p.Status.On {
-	case mine.OnYou:
-		sideStyle = m.th.onYou
-	case mine.OnUnknown:
-		sideStyle = m.th.unknown
-	}
+	_, sideStyle := sideLabel(p.Status.On, &m.th)
 	lines := []string{
 		m.th.muted.Render("My PRs › " + ref(p.Repo, p.Number)),
 		"",
-		lipgloss.NewStyle().Bold(true).Width(inner).Render(oneLine(p.Title)),
+		lipgloss.NewStyle().Bold(true).Width(inner).Render(textfmt.OneLine(p.Title)),
 		"",
 		row("URL", p.URL),
 		row("Side", sideStyle.Render(sideSentence(p.Status.On))),
 		row("Reason", p.Status.Reason),
 	}
 	if !p.Status.Since.IsZero() {
-		lines = append(lines, row("Waiting", fmt.Sprintf("%s (since %s)", age(now, p.Status.Since), p.Status.Since.Format("2006-01-02"))))
+		lines = append(lines, row("Waiting", fmt.Sprintf("%s (since %s)", textfmt.Age(now, p.Status.Since), p.Status.Since.Format("2006-01-02"))))
 	}
 	if p.Status.Nudge {
 		days := int(mine.NudgeAfter.Hours() / 24)

@@ -14,6 +14,7 @@ import (
 	"github.com/charmbracelet/x/ansi"
 
 	"github.com/Aliexe-code/dibs/internal/mine"
+	"github.com/Aliexe-code/dibs/internal/textfmt"
 )
 
 // prItem is one row of My PRs.
@@ -95,15 +96,15 @@ func newRowDelegate(th *theme, now func() time.Time, items []list.Item) *rowDele
 		switch v := it.(type) {
 		case prItem:
 			d.repoW = max(d.repoW, ansi.StringWidth(ref(v.pr.Repo, v.pr.Number)))
-			d.reasonW = max(d.reasonW, ansi.StringWidth(oneLine(v.pr.Status.Reason)))
+			d.reasonW = max(d.reasonW, ansi.StringWidth(textfmt.OneLine(v.pr.Status.Reason)))
 			d.pings = d.pings || v.pr.Status.Nudge
 			if !v.pr.Status.Since.IsZero() {
-				d.ageW = max(d.ageW, len(age(now(), v.pr.Status.Since)))
+				d.ageW = max(d.ageW, len(textfmt.Age(now(), v.pr.Status.Since)))
 			}
 		case reviewItem:
 			d.repoW = max(d.repoW, ansi.StringWidth(ref(v.r.Repo, v.r.Number)))
 			d.byW = max(d.byW, ansi.StringWidth("by @"+v.r.Author))
-			d.updW = max(d.updW, len(age(now(), v.r.Updated)))
+			d.updW = max(d.updW, len(textfmt.Age(now(), v.r.Updated)))
 		}
 	}
 	d.repoW = min(d.repoW, maxRepoCol)
@@ -162,12 +163,12 @@ func (d *rowDelegate) Render(w io.Writer, m list.Model, index int, item list.Ite
 		side, sideStyle := sideLabel(p.Status.On, th)
 		ageText := ""
 		if !p.Status.Since.IsZero() {
-			ageText = age(d.now(), p.Status.Since)
+			ageText = textfmt.Age(d.now(), p.Status.Since)
 		}
 		cells := []string{
 			marker + sideStyle.Render(fit(side, sideWidth)),
 			th.muted.Render(fit(ref(p.Repo, p.Number), repoW)),
-			fit(oneLine(p.Status.Reason), reasonW),
+			fit(textfmt.OneLine(p.Status.Reason), reasonW),
 			th.muted.Render(fitRight(ageText, d.ageW)),
 		}
 		if pingW > 0 {
@@ -178,7 +179,7 @@ func (d *rowDelegate) Render(w io.Writer, m list.Model, index int, item list.Ite
 			cells = append(cells, th.nudge.Render(fit(ping, pingW)))
 		}
 		if titleW > 0 {
-			cells = append(cells, title(fit(oneLine(p.Title), titleW)))
+			cells = append(cells, title(fit(textfmt.OneLine(p.Title), titleW)))
 		}
 		fmt.Fprint(w, strings.TrimRight(strings.Join(cells, gap), " "))
 
@@ -194,12 +195,12 @@ func (d *rowDelegate) Render(w io.Writer, m list.Model, index int, item list.Ite
 		}
 		cells := []string{
 			marker + th.muted.Render(fit(ref(r.Repo, r.Number), d.repoW)),
-			title(fit(oneLine(r.Title), max(titleW, 1))),
+			title(fit(textfmt.OneLine(r.Title), max(titleW, 1))),
 		}
 		if byW > 0 {
 			cells = append(cells, th.muted.Render(fit(by, byW)))
 		}
-		cells = append(cells, th.muted.Render("updated "+fitRight(age(d.now(), r.Updated), d.updW)))
+		cells = append(cells, th.muted.Render("updated "+fitRight(textfmt.Age(d.now(), r.Updated), d.updW)))
 		fmt.Fprint(w, strings.Join(cells, gap))
 	}
 }
@@ -230,9 +231,6 @@ func sideSentence(on mine.Side) string {
 
 func ref(repo string, n int) string { return fmt.Sprintf("%s#%d", repo, n) }
 
-// oneLine flattens whitespace so a title never breaks a row.
-func oneLine(s string) string { return strings.Join(strings.Fields(s), " ") }
-
 // fit truncates s to w cells with an ellipsis and pads it with spaces to exactly w.
 func fit(s string, w int) string {
 	if w <= 0 {
@@ -246,16 +244,4 @@ func fit(s string, w int) string {
 func fitRight(s string, w int) string {
 	s = ansi.Truncate(s, w, "…")
 	return strings.Repeat(" ", max(w-ansi.StringWidth(s), 0)) + s
-}
-
-// age formats how long ago t was, compactly: 45m, 3h, 12d.
-func age(now, t time.Time) string {
-	d := now.Sub(t)
-	switch {
-	case d < time.Hour:
-		return fmt.Sprintf("%dm", max(int(d.Minutes()), 0))
-	case d < 24*time.Hour:
-		return fmt.Sprintf("%dh", int(d.Hours()))
-	}
-	return fmt.Sprintf("%dd", int(d.Hours()/24))
 }

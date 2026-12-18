@@ -16,6 +16,7 @@ import (
 	"github.com/Aliexe-code/dibs/internal/check"
 	"github.com/Aliexe-code/dibs/internal/find"
 	"github.com/Aliexe-code/dibs/internal/github"
+	"github.com/Aliexe-code/dibs/internal/textfmt"
 )
 
 const findHelp = `Usage: dibs find [flags] <scope>...
@@ -130,7 +131,7 @@ func printFind(w io.Writer, res find.Result, now time.Time) {
 
 // flatTitle flattens a title to one line and truncates it to n runes.
 func flatTitle(s string, n int) string {
-	return truncate(strings.Join(strings.Fields(s), " "), n)
+	return truncate(textfmt.OneLine(s), n)
 }
 
 // scanFooter summarises a search: how many issues were scanned, kept (and

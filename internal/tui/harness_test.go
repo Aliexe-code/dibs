@@ -6,7 +6,6 @@ import (
 	"context"
 	"reflect"
 	"strings"
-	"sync"
 	"testing"
 	"time"
 
@@ -18,17 +17,22 @@ import (
 // fixedNow is the clock every test uses.
 var fixedNow = time.Date(2026, 12, 17, 12, 0, 0, 0, time.UTC)
 
-// cmdTimeout bounds how long the harness waits for one command. Commands that
-// block on a timer (cursor blink, spinner ticks) are ignored this way; the fakes
-// used in tests return at once.
-const cmdTimeout = 150 * time.Millisecond
-
 // harness drives a model through Update/View and runs its commands synchronously.
 type harness struct {
-	t         *testing.T
-	m         tea.Model
-	quit      bool
-	clipboard []string
+	t       *testing.T
+	m       tea.Model
+	quit    bool
+	emitted []tea.Msg // every message a command produced, in order
+}
+
+// saw reports whether a command produced a message equal to want.
+func (h *harness) saw(want tea.Msg) bool {
+	for _, m := range h.emitted {
+		if m == want {
+			return true
+		}
+	}
+	return false
 }
 
 // newTestModel builds a model, sends a 100x30 window size and runs Init.
@@ -68,73 +72,47 @@ func (h *harness) feed(cmd tea.Cmd) {
 	}
 }
 
-// collect runs cmd (flattening batches and sequences) and returns the messages it
-// produced, without delivering them. Spinner ticks and commands that do not
-// finish quickly are dropped; tea.Quit and clipboard writes are recorded.
+// collect runs cmd synchronously and returns the messages it produced, without
+// delivering them. Commands are never run on timers: the spinner's first tick
+// is dropped here, so the tea.Tick chain that would follow never starts, and the
+// filter box has a static cursor, so nothing in the model sleeps. A fake that
+// blocks must therefore not be run through collect (see TestLoadingState).
 func (h *harness) collect(cmd tea.Cmd) []tea.Msg {
 	h.t.Helper()
 	if cmd == nil {
 		return nil
 	}
-	var (
-		mu   sync.Mutex
-		out  []tea.Msg
-		wg   sync.WaitGroup
-		walk func(tea.Cmd)
-	)
-	walk = func(c tea.Cmd) {
-		defer wg.Done()
-		done := make(chan tea.Msg, 1)
-		go func() { done <- c() }()
-		select {
-		case msg := <-done:
-			if subs := subCmds(msg); subs != nil {
-				for _, sc := range subs {
-					if sc != nil {
-						wg.Add(1)
-						go walk(sc)
-					}
-				}
-				return
-			}
-			mu.Lock()
-			defer mu.Unlock()
-			out = append(out, msg)
-		case <-time.After(cmdTimeout):
+	msg := cmd()
+	switch v := msg.(type) {
+	case nil:
+		return nil
+	case tea.BatchMsg:
+		var out []tea.Msg
+		for _, c := range v {
+			out = append(out, h.collect(c)...)
 		}
-	}
-	wg.Add(1)
-	go walk(cmd)
-	wg.Wait()
-
-	var msgs []tea.Msg
-	for _, msg := range out {
-		switch v := msg.(type) {
-		case spinner.TickMsg:
-		case tea.QuitMsg:
-			h.quit = true
-		default:
-			if reflect.TypeOf(msg).Name() == "setClipboardMsg" {
-				h.clipboard = append(h.clipboard, reflect.ValueOf(v).String())
-				continue
-			}
-			msgs = append(msgs, msg)
-		}
-	}
-	return msgs
-}
-
-// subCmds returns the commands inside a batch or sequence message, or nil.
-func subCmds(msg tea.Msg) []tea.Cmd {
-	v := reflect.ValueOf(msg)
-	if v.Kind() != reflect.Slice || v.Type().Elem() != reflect.TypeOf(tea.Cmd(nil)) {
+		return out
+	case tea.QuitMsg:
+		h.quit = true
+		return nil
+	case spinner.TickMsg:
 		return nil
 	}
-	cmds := make([]tea.Cmd, v.Len())
-	for i := range cmds {
-		cmds[i], _ = v.Index(i).Interface().(tea.Cmd)
+	if t := reflect.TypeOf(msg); t.Kind() == reflect.Slice && t.PkgPath() == reflect.TypeOf(tea.QuitMsg{}).PkgPath() {
+		// tea.Sequence's message type is unexported; it is a []tea.Cmd.
+		cmdSlice := reflect.TypeOf([]tea.Cmd(nil))
+		if !t.ConvertibleTo(cmdSlice) {
+			h.t.Fatalf("harness: unrecognised bubbletea slice message %T; teach collect about it", msg)
+		}
+		cmds := reflect.ValueOf(msg).Convert(cmdSlice).Interface().([]tea.Cmd)
+		var out []tea.Msg
+		for _, c := range cmds {
+			out = append(out, h.collect(c)...)
+		}
+		return out
 	}
-	return cmds
+	h.emitted = append(h.emitted, msg)
+	return []tea.Msg{msg}
 }
 
 // press sends key presses. Names: "enter", "esc", "tab", "shift+tab", "up",

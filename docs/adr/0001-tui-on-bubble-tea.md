@@ -33,6 +33,17 @@ We do not use `teatest`: it is an experimental module published only as pseudo-v
 Tests drive the model directly through `Update` and `View`, and compare rendered screens
 (ANSI stripped) with golden files.
 
+## Alternatives considered
+
+- **tview** (on tcell): a widget toolkit with its own event loop and global state. It is
+  quick for forms and tables, but its model is imperative and mutable, which makes
+  driving it from a plain `Update`/`View` test hard, and it does not give us the
+  command/message separation we use to keep I/O out of the UI.
+- **Raw tcell**: full control and few dependencies, but we would write our own layout, list
+  filtering, help and focus handling. Too much code for a screen that is mostly lists.
+- **Plain ANSI escapes** (and `x/term`): no dependencies, but resize handling, key parsing,
+  alt screen, colour downgrade and wide-character width are all ours to get wrong.
+
 ## Dependency rule
 
 Only `internal/tui` and `cmd/dibs/tui.go` may import the Charm libraries (`charm.land/...`
@@ -49,6 +60,10 @@ parses every Go file's imports and fails the build if that changes.
 - Cost: the module graph grows (about twenty indirect modules), and the libraries require
   Go 1.26, so the `go` directive in `go.mod` moved from 1.25 to 1.26. Prebuilt binaries are
   unaffected; `go install` needs a Go 1.26 toolchain (or one that can download it).
+- Cost: the test harness is coupled to bubbletea internals. `tea.Sequence` and
+  `tea.SetClipboard` produce unexported message types, so the harness converts the former by
+  reflection (failing loudly on any shape it does not know) and compares the latter by value
+  equality. A bubbletea upgrade may need harness changes.
 - Cost: the v2 libraries are young and their APIs differ from v1 (for example `View()` returns
   a `tea.View`, keys arrive as `tea.KeyPressMsg`, and colours are applied by the program, not
   by the style). Pinning exact versions in `go.mod` limits surprises.

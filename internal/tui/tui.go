@@ -72,6 +72,13 @@ type mineLoaded struct {
 	err error
 }
 
+// routed carries a message produced by one tab's list (the result of its
+// filter command) back to that same list, whichever tab is active by then.
+type routed struct {
+	tab tab
+	msg tea.Msg
+}
+
 // openedMsg is the result of Sources.OpenURL.
 type openedMsg struct {
 	url string
@@ -145,15 +152,25 @@ func newList(th *theme, now func() time.Time) list.Model {
 	l.SetShowHelp(false)
 	l.SetFilteringEnabled(true)
 	l.DisableQuitKeybindings()
+	// A static cursor in the filter box: no blink timers to run or to wait for.
+	st := l.FilterInput.Styles()
+	st.Cursor.Blink = false
+	l.FilterInput.SetStyles(st)
 	return l
 }
 
 // Run starts the program on the alternate screen and returns when the user quits.
 func Run(ctx context.Context, src Sources, opts Options) error {
-	m := newModel(ctx, src, opts)
+	return runProgram(ctx, newModel(ctx, src, opts))
+}
+
+// runProgram runs m until it quits. The program gets the PARENT ctx: bubbletea
+// reports a cancelled program ctx as a kill, and quitting cancels m.ctx (the
+// loads' ctx). m.ctx is cancelled once the program has returned.
+func runProgram(parent context.Context, m *model, opts ...tea.ProgramOption) error {
 	defer m.cancel()
-	_, err := tea.NewProgram(m, tea.WithContext(m.ctx)).Run()
-	if errors.Is(err, tea.ErrInterrupted) || (errors.Is(err, tea.ErrProgramKilled) && ctx.Err() != nil) {
+	_, err := tea.NewProgram(m, append([]tea.ProgramOption{tea.WithContext(parent)}, opts...)...).Run()
+	if errors.Is(err, tea.ErrInterrupted) || (errors.Is(err, tea.ErrProgramKilled) && parent.Err() != nil) {
 		return nil
 	}
 	return err
@@ -217,6 +234,10 @@ func (m *model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	case tea.KeyPressMsg:
 		m.status = ""
 		cmd = m.onKey(msg)
+	case routed:
+		if l := m.listFor(msg.tab); l != nil {
+			*l, cmd = l.Update(msg.msg)
+		}
 	default:
 		if l := m.activeList(); l != nil {
 			*l, cmd = l.Update(msg)
@@ -245,9 +266,17 @@ func (m *model) onMineLoaded(msg mineLoaded) tea.Cmd {
 		}
 	}
 	return tea.Batch(
-		setItems(&m.mineList, &m.th, m.src.Now, prItems(msg.rep.Mine)),
-		setItems(&m.reviewList, &m.th, m.src.Now, reviewItems(msg.rep.ReviewRequested)),
+		route(tabMine, setItems(&m.mineList, &m.th, m.src.Now, prItems(msg.rep.Mine))),
+		route(tabReview, setItems(&m.reviewList, &m.th, m.src.Now, reviewItems(msg.rep.ReviewRequested))),
 	)
+}
+
+// route makes the result of cmd return to the list of tab t.
+func route(t tab, cmd tea.Cmd) tea.Cmd {
+	if cmd == nil {
+		return nil
+	}
+	return func() tea.Msg { return routed{tab: t, msg: cmd()} }
 }
 
 // setItems swaps a list's rows, re-measuring its columns and keeping the cursor in range.
@@ -342,8 +371,11 @@ func (m *model) enter() tea.Cmd {
 }
 
 // activeList is the list of the current tab, or nil on the Find tab.
-func (m *model) activeList() *list.Model {
-	switch m.tab {
+func (m *model) activeList() *list.Model { return m.listFor(m.tab) }
+
+// listFor is the list of tab t, or nil for the Find tab.
+func (m *model) listFor(t tab) *list.Model {
+	switch t {
 	case tabMine:
 		return &m.mineList
 	case tabReview:

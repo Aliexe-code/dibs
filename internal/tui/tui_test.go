@@ -6,10 +6,12 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io"
 	"regexp"
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	tea "charm.land/bubbletea/v2"
 	"github.com/charmbracelet/colorprofile"
@@ -148,13 +150,14 @@ func TestOpenErrorAndMissingOpener(t *testing.T) {
 func TestCopyKeySetsClipboard(t *testing.T) {
 	h := newTestModel(t, (&fakes{}).sources())
 	h.press("y")
-	if len(h.clipboard) != 1 || h.clipboard[0] != "https://github.com/etcd-io/bbolt/pull/1366" {
-		t.Errorf("clipboard = %v", h.clipboard)
+	if !h.saw(tea.SetClipboard("https://github.com/etcd-io/bbolt/pull/1366")()) {
+		t.Errorf("no clipboard write for the PR URL; commands produced %v", h.emitted)
 	}
 	h.contains("copied https://github.com/etcd-io/bbolt/pull/1366")
+	h.emitted = nil
 	h.press("2", "y")
-	if len(h.clipboard) != 1 {
-		t.Errorf("y with nothing selected wrote the clipboard: %v", h.clipboard)
+	if len(h.emitted) != 0 {
+		t.Errorf("y with nothing selected produced %v", h.emitted)
 	}
 }
 
@@ -222,14 +225,11 @@ func TestErrorThenRetry(t *testing.T) {
 }
 
 func TestLoadingState(t *testing.T) {
-	ctx, cancel := context.WithCancel(context.Background())
-	t.Cleanup(cancel)
-	src := (&fakes{}).sources()
-	src.Mine = func(ctx context.Context) (mine.Report, error) {
-		<-ctx.Done()
-		return mine.Report{}, ctx.Err()
-	}
-	h := newTestModelCtx(t, ctx, src)
+	// The load never returns, so Init's commands are deliberately not run.
+	m := newModel(context.Background(), (&fakes{}).sources(), Options{User: "alice"})
+	m.Update(tea.WindowSizeMsg{Width: 100, Height: 30})
+	m.Init()
+	h := &harness{t: t, m: m}
 	h.contains("Loading your pull requests")
 	h.press("3")
 	h.contains("Loading review requests")
@@ -560,4 +560,94 @@ func TestReasonOutranksTitle(t *testing.T) {
 	h.resize(72, 20)
 	h.lacks("db: reject")
 	h.contains("…")
+}
+
+func TestReloadKeepsEachListsFilterResult(t *testing.T) {
+	h := newTestModel(t, (&fakes{}).sources())
+	h.press("3", "/")
+	h.typeText("carol")
+	h.press("enter")
+	h.contains("server: fix lease renewal race")
+	h.lacks("tracker: add a progress test")
+	// Reload from another tab: the review list's re-filter result must go back
+	// to the review list, not to the list that is on screen.
+	h.press("1", "R")
+	h.contains("etcd-io/bbolt#1366", "prometheus/prometheus#15001")
+	h.press("3")
+	h.contains("server: fix lease renewal race")
+	h.lacks("tracker: add a progress test")
+	h.press("esc")
+	h.contains("tracker: add a progress test")
+}
+
+// headless runs a real tea.Program on a pipe and returns a way to type into it
+// and a channel with Run's result.
+func headless(t *testing.T, ctx context.Context, f *fakes) (*model, io.Writer, <-chan error) {
+	t.Helper()
+	m := newModel(ctx, f.sources(), Options{User: "alice"})
+	pr, pw := io.Pipe()
+	t.Cleanup(func() { pw.Close() })
+	done := make(chan error, 1)
+	go func() {
+		done <- runProgram(ctx, m, tea.WithInput(pr), tea.WithOutput(io.Discard),
+			tea.WithWindowSize(100, 30), tea.WithoutSignalHandler())
+	}()
+	deadline := time.Now().Add(5 * time.Second)
+	for f.calls() == 0 { // wait for the first load to start
+		if time.Now().After(deadline) {
+			t.Fatal("the program never started its first load")
+		}
+		time.Sleep(time.Millisecond)
+	}
+	return m, pw, done
+}
+
+func waitDone(t *testing.T, done <-chan error) error {
+	t.Helper()
+	select {
+	case err := <-done:
+		return err
+	case <-time.After(5 * time.Second):
+		t.Fatal("the program did not exit")
+		return nil
+	}
+}
+
+func TestRunQuitReturnsNilAndCancelsLoads(t *testing.T) {
+	for _, input := range []string{"q", "\x03"} { // q and ctrl+c
+		f := &fakes{}
+		_, in, done := headless(t, context.Background(), f)
+		if _, err := io.WriteString(in, input); err != nil {
+			t.Fatal(err)
+		}
+		if err := waitDone(t, done); err != nil {
+			t.Errorf("input %q: Run returned %v, want nil", input, err)
+		}
+		if f.mineCtxs[0].Err() == nil {
+			t.Errorf("input %q: the load ctx was not cancelled", input)
+		}
+	}
+}
+
+func TestRunParentCancelReturnsNil(t *testing.T) {
+	ctx, cancel := context.WithCancel(context.Background())
+	f := &fakes{}
+	_, _, done := headless(t, ctx, f)
+	cancel()
+	if err := waitDone(t, done); err != nil {
+		t.Errorf("Run returned %v after the parent ctx was cancelled, want nil", err)
+	}
+	if f.mineCtxs[0].Err() == nil {
+		t.Error("the load ctx was not cancelled")
+	}
+}
+
+func TestLightAndDarkThemesDiffer(t *testing.T) {
+	h := newTestModel(t, (&fakes{}).sources())
+	dark := h.m.View().Content
+	h.send(tea.BackgroundColorMsg{Color: lightColor{}})
+	if h.m.View().Content == dark {
+		t.Error("a light background renders exactly like a dark one")
+	}
+	golden(t, "my-prs-light", h.view()+"\n")
 }
