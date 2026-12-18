@@ -103,7 +103,7 @@ func runFind(ctx context.Context, args []string, stdout, stderr io.Writer) error
 	limit := fs.Int("limit", 20, "max candidates returned")
 	asJSON := fs.Bool("json", false, "print JSON instead of a table")
 	retryFailed := fs.Int("retry-failed", 1, "retries for an issue whose details failed to load, with backoff")
-	maxRequests := fs.Int64("max-requests", 0, "stop after N API requests and show a partial result (0 = no cap)")
+	maxRequests := fs.Int64("max-requests", 0, "start no new API requests after N and show a partial result; work in flight may finish (0 = no cap)")
 	fs.Usage = func() { fmt.Fprint(stderr, findHelp); fs.PrintDefaults() }
 
 	scopes, err := parseFlags(fs, args)

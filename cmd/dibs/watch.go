@@ -71,7 +71,7 @@ func runWatch(ctx context.Context, args []string, stdout, stderr io.Writer) erro
 	stateFlag := fs.String("state", "", "state file remembering announced issues (default: a file under the user cache dir, per query)")
 	asJSON := fs.Bool("json", false, "print one JSON object per new issue (NDJSON)")
 	retryFailed := fs.Int("retry-failed", 1, "retries for an issue whose details failed to load, with backoff")
-	maxRequests := fs.Int64("max-requests", 0, "stop each poll after N API requests (0 = no cap)")
+	maxRequests := fs.Int64("max-requests", 0, "per poll, start no new API requests after N; work in flight may finish (0 = no cap)")
 	verbose := fs.Bool("verbose", false, "after each poll, print its summary, request count and failed issues to stderr")
 	fs.Usage = func() { fmt.Fprint(stderr, watchHelp); fs.PrintDefaults() }
 
