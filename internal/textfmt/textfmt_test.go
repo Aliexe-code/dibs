@@ -24,3 +24,25 @@ func TestOneLine(t *testing.T) {
 		t.Errorf("OneLine = %q", got)
 	}
 }
+
+func TestAgo(t *testing.T) {
+	now := time.Date(2026, 12, 17, 12, 0, 0, 0, time.UTC)
+	for _, tc := range []struct {
+		t    time.Time
+		want string
+	}{
+		{time.Time{}, "-"}, {now.Add(-10 * time.Minute), "just now"}, {now.Add(-5 * time.Hour), "5h ago"},
+		{now.Add(-10 * 24 * time.Hour), "10d ago"}, {now.Add(-90 * 24 * time.Hour), "3mo ago"},
+		{now.Add(-800 * 24 * time.Hour), "2y ago"},
+	} {
+		if got := Ago(now, tc.t); got != tc.want {
+			t.Errorf("Ago = %q, want %q", got, tc.want)
+		}
+	}
+}
+
+func TestNumberFormats(t *testing.T) {
+	if Pct(-1) != "-" || Pct(0.844) != "84%" || Days(-1) != "-" || Days(1.64) != "1.6d" || Compact(950) != "950" || Compact(9900) != "9.9k" {
+		t.Error("number formats changed")
+	}
+}

@@ -1,0 +1,30 @@
+ dibs · alice
+ 1 My PRs · 2 Find · 3 Review requests
+  Rules › etcd-io/bbolt                                                                             
+                                                                                                    
+  Read first: CONTRIBUTING.md                                                                       
+                                                                                                    
+  REQUIRED                                                                                          
+    dco           Every commit must be signed off (DCO)                                             
+                  do: commit with git commit -s                                                     
+                  evidence: DCO check on 10 of 10 merged PRs; CONTRIBUTING.md mentions Signed-off-  
+                  by                                                                                
+                                                                                                    
+    ci-checks     CI must pass before merge                                                         
+                  do: run make test locally                                                         
+                  evidence: required check: build                                                   
+                                                                                                    
+  LIKELY                                                                                            
+    conventional  Commit titles use a conventional prefix                                           
+                  do: start the title with fix:, feat: or docs:                                     
+                  evidence: 8 of 10 recent commits                                                  
+                                                                                                    
+  note: sampled 10 merged PRs                                                                       
+                                                                                                    
+                                                                                                    
+                                                                                                    
+                                                                                                    
+                                                                                                    
+                                                                                                    
+ 
+esc back • ↑/↓ scroll • R refresh • h health • o open • y copy • ? help • q quit

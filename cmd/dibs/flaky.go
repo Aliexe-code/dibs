@@ -14,8 +14,10 @@ import (
 	"text/tabwriter"
 	"time"
 
+	"github.com/Aliexe-code/dibs/internal/find"
 	"github.com/Aliexe-code/dibs/internal/flaky"
 	"github.com/Aliexe-code/dibs/internal/github"
+	"github.com/Aliexe-code/dibs/internal/textfmt"
 )
 
 const flakyHelp = `Usage:
@@ -109,7 +111,7 @@ func encodeJSON(w io.Writer, v any) error {
 }
 
 func printFlakyIssues(w io.Writer, repo string, res flaky.IssuesResult, now time.Time) {
-	footer := scanFooter(res.Scanned, len(res.Issues), len(res.Issues), res.Rejected, res.Errors)
+	footer := find.ScanSummary(res.Scanned, len(res.Issues), len(res.Issues), res.Rejected, res.Errors)
 	if len(res.Issues) == 0 {
 		fmt.Fprintf(w, "No open flaky-test issues free to take in %s.\n\n%s\n", repo, footer)
 		return
@@ -118,7 +120,7 @@ func printFlakyIssues(w io.Writer, repo string, res flaky.IssuesResult, now time
 	tw := tabwriter.NewWriter(w, 0, 0, 2, ' ', 0)
 	fmt.Fprintln(tw, "ISSUE\tVERDICT\tAGE\tTESTS\tTITLE")
 	for _, iss := range res.Issues {
-		fmt.Fprintf(tw, "#%d\t%s\t%s\t%s\t%s\n", iss.Number, iss.Verdict, ago(now, iss.LastActivity),
+		fmt.Fprintf(tw, "#%d\t%s\t%s\t%s\t%s\n", iss.Number, iss.Verdict, textfmt.Ago(now, iss.LastActivity),
 			testsColumn(iss.Tests), flatTitle(iss.Title, 70))
 	}
 	tw.Flush()

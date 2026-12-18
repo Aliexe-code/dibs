@@ -54,24 +54,18 @@ func TestMyPRsRowsAreGroupedAndFormatted(t *testing.T) {
 func TestTabSwitching(t *testing.T) {
 	h := newTestModel(t, (&fakes{}).sources())
 	h.press("2")
-	h.contains("Find arrives in the next release")
+	h.contains(`dibs tui org:etcd-io --label "good first issue"`)
 	h.press("3")
 	h.contains("server: fix lease renewal race", "by @carol")
-	h.lacks("Find arrives")
+	h.lacks("org:etcd-io")
 	h.press("1")
 	h.contains("etcd-io/bbolt#1366")
 	h.press("tab")
-	h.contains("Find arrives in the next release")
+	h.contains("Nothing to search yet")
 	h.press("tab", "tab")
 	h.contains("etcd-io/bbolt#1366") // wrapped around to 1
 	h.press("shift+tab")
 	h.contains("server: fix lease renewal race") // wrapped back to 3
-}
-
-func TestFindPlaceholderMentionsQuery(t *testing.T) {
-	h := newTestModel(t, (&fakes{}).sources(), Options{User: "alice", FindQuery: "org:etcd-io · good first issue"})
-	h.press("2")
-	h.contains("Find arrives in the next release", "org:etcd-io · good first issue")
 }
 
 func TestEnterOpensDetailAndEscGoesBack(t *testing.T) {

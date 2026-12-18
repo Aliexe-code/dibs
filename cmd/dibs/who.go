@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/Aliexe-code/dibs/internal/github"
+	"github.com/Aliexe-code/dibs/internal/textfmt"
 	"github.com/Aliexe-code/dibs/internal/who"
 )
 
@@ -98,7 +99,7 @@ func printWho(w io.Writer, rep who.Report, now time.Time, days int) {
 	fmt.Fprintln(tw, "  LOGIN\tSCORE\tREVIEWS\tCOMMITS\tLAST ACTIVE\tROLES")
 	for _, p := range rep.People {
 		fmt.Fprintf(tw, "  %s\t%d\t%d\t%d\t%s\t%s\n",
-			p.Login, p.Score, p.Reviews, p.Commits, ago(now, p.LastActive), strings.Join(p.Roles, ", "))
+			p.Login, p.Score, p.Reviews, p.Commits, textfmt.Ago(now, p.LastActive), strings.Join(p.Roles, ", "))
 	}
 	tw.Flush()
 

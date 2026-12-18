@@ -34,7 +34,8 @@ Commands:
   rules  [flags] <owner/repo>
                            What do I have to do so my PR isn't blocked on process?
   mine   [flags]           Where are my open PRs stuck, and who are they waiting on?
-  tui    [flags]           Interactive terminal UI: my PRs and review requests.
+  tui    [flags] [scope]...
+                           Interactive terminal UI: my PRs, free issues, review requests.
   flaky  [flags] <owner/repo>
                            Flaky-test issues free to take.
   flaky  run [flags] <packages...> [-- go test flags]
