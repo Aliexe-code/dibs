@@ -1,0 +1,84 @@
+// SPDX-License-Identifier: Apache-2.0
+
+package tui
+
+import (
+	"flag"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+
+	"github.com/Aliexe-code/dibs/internal/mine"
+)
+
+var update = flag.Bool("update", false, "rewrite the golden files in testdata")
+
+// golden compares got with testdata/<name>.golden, or rewrites it with -update.
+func golden(t *testing.T, name, got string) {
+	t.Helper()
+	if strings.Contains(got, "\x1b") {
+		t.Fatalf("golden %s contains an escape sequence; goldens are plain text", name)
+	}
+	path := filepath.Join("testdata", name+".golden")
+	if *update {
+		if err := os.MkdirAll("testdata", 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(path, []byte(got), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		return
+	}
+	want, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatalf("%v (run the tests with -update to create it)", err)
+	}
+	if string(want) != got {
+		t.Errorf("%s differs from the golden file (run with -update if the change is intended)\n--- got ---\n%s\n--- want ---\n%s", name, got, want)
+	}
+}
+
+func TestGoldenScreens(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		keys []string
+		w, h int
+	}{
+		{"my-prs", nil, 100, 30},
+		{"my-prs-narrow", nil, 60, 15},
+		{"my-prs-full-help", []string{"?"}, 100, 30},
+		{"pr-detail", []string{"down", "enter"}, 100, 30},
+		{"review-requests", []string{"3"}, 100, 30},
+		{"find-placeholder", []string{"2"}, 100, 30},
+		{"too-small", nil, 50, 10},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			h := newTestModel(t, (&fakes{}).sources(), Options{User: "alice", FindQuery: "org:etcd-io · good first issue"})
+			h.resize(tc.w, tc.h)
+			h.press(tc.keys...)
+			golden(t, tc.name, h.view()+"\n")
+		})
+	}
+}
+
+func TestGoldenLayoutWidths(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		keys []string
+		w, h int
+	}{
+		{"my-prs-140", nil, 140, 30},
+		{"my-prs-72", nil, 72, 20},
+		{"review-requests-140", []string{"3"}, 140, 30},
+		{"review-requests-72", []string{"3"}, 72, 20},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			f := &fakes{mineFn: func(int) (mine.Report, error) { return layoutReport(), nil }}
+			h := newTestModel(t, f.sources())
+			h.resize(tc.w, tc.h)
+			h.press(tc.keys...)
+			golden(t, tc.name, h.view()+"\n")
+		})
+	}
+}

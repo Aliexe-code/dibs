@@ -195,6 +195,43 @@ REVIEW REQUESTED FROM YOU
 Flags: `--user LOGIN` (default: the authenticated user), `--limit N` (own PRs to inspect, default 50,
 at most 100), `--json`.
 
+### `dibs tui [flags]`
+
+An interactive terminal UI built on [Bubble Tea](https://github.com/charmbracelet/bubbletea) v2.
+It needs a real terminal (stdin and stdout); otherwise it prints
+`dibs tui needs an interactive terminal` and exits 1. Today it shows your open PRs, grouped
+like `dibs mine` (on you, then waiting on others, then could not inspect), and the PRs waiting
+for your review, both from one load. The Find tab is a placeholder until the next release.
+
+```text
+ dibs · alice
+ 1 My PRs · 2 Find · 3 Review requests
+
+▸ ON YOU   etcd-io/bbolt#1366           CI failing: DCO              2d         db: reject a file t…
+  WAITING  prometheus/prometheus#15001  waiting for a first review   9d  ping?  scrape: fix target …
+  WAITING  grpc/grpc-go#8123            review requested from @bob   3d         xds: handle empty r…
+  UNKNOWN  kubernetes/kubernetes#99     could not inspect: HTTP 403             kubelet: could not …
+
+ enter details • o open • y copy • / filter • R refresh • ? help • q quit
+```
+
+| Key | Action |
+|---|---|
+| `1` `2` `3`, `tab`, `shift+tab` | switch tabs |
+| `↑` `↓` `j` `k` | move |
+| `enter` | PR details (My PRs) or open the link (Review requests) |
+| `/` | filter the list; `esc` clears it |
+| `o` | open the selected link in the browser |
+| `y` | copy the selected link (OSC 52, works over SSH in most terminals) |
+| `R` | refresh |
+| `?` | toggle full help |
+| `esc`, `q` | go back (close the filter or the detail view); `q` or `ctrl+c` quits |
+
+Flags: `--user LOGIN` (default: the authenticated user). The terminal must be at least 60x15.
+Colours follow your terminal's light or dark background and turn off with `NO_COLOR` or
+`TERM=dumb`. The design decision is recorded in
+[docs/adr/0001-tui-on-bubble-tea.md](docs/adr/0001-tui-on-bubble-tea.md).
+
 ### `dibs flaky [flags] <owner/repo | repo URL>`
 
 A flaky test is a real bug that nobody has claimed, which makes it one of the best first
@@ -258,7 +295,8 @@ All commands accept `--json` for scripting.
 - **v0.1**: `health`, `check`
 - **v0.2**: `find` (done — free issues across repos), `watch` (done — be first on new issues), `who` (done — who to ask about a file)
 - **v0.3**: `rules` (done — DCO/CLA/Prow detection), `mine` (done — your open PRs and who's waiting on whom), `flaky` (done — flaky-test issues to take, and local reproduction)
-- **Later**: TUI, local cache, CV export, project recommendations
+- **v0.4**: `tui` (in progress — your PRs and review requests; Find and drill-down views next)
+- **Later**: local cache, CV export, project recommendations
 
 ## Contributing
 

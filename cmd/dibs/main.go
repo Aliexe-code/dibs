@@ -34,6 +34,7 @@ Commands:
   rules  [flags] <owner/repo>
                            What do I have to do so my PR isn't blocked on process?
   mine   [flags]           Where are my open PRs stuck, and who are they waiting on?
+  tui    [flags]           Interactive terminal UI: my PRs and review requests.
   flaky  [flags] <owner/repo>
                            Flaky-test issues free to take.
   flaky  run [flags] <packages...> [-- go test flags]
@@ -56,6 +57,8 @@ func main() {
 	case err == nil, errors.Is(err, flag.ErrHelp):
 	case errors.Is(err, errUsage):
 		os.Exit(2)
+	case errors.Is(err, errReported):
+		os.Exit(1)
 	default:
 		fmt.Fprintln(os.Stderr, "dibs:", err)
 		os.Exit(1)
@@ -82,6 +85,8 @@ func run(ctx context.Context, args []string, stdout, stderr io.Writer) error {
 		return runRules(ctx, rest, stdout, stderr)
 	case "mine":
 		return runMine(ctx, rest, stdout, stderr)
+	case "tui":
+		return runTUI(ctx, rest, stdout, stderr)
 	case "flaky":
 		return runFlaky(ctx, rest, stdout, stderr)
 	case "version", "--version", "-v":
