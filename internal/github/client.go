@@ -18,6 +18,8 @@ import (
 	"regexp"
 	"strconv"
 	"strings"
+	"sync"
+	"sync/atomic"
 	"time"
 )
 
@@ -36,8 +38,86 @@ type Client struct {
 	MaxRetries int
 	// MaxWait caps a single rate-limit wait, so a run never hangs for an hour.
 	MaxWait time.Duration
-	// sleep is replaceable in tests.
+	// Cache keeps responses between runs. Nil means no cache.
+	Cache Cache
+
+	// sleep and now are replaceable in tests.
 	sleep func(context.Context, time.Duration) error
+	now   func() time.Time
+
+	sent, notModified, fromCache, errCount atomic.Int64
+
+	idOnce   sync.Once
+	identity string // "" after a failed lookup: the cache is bypassed
+}
+
+// CachedResponse is a stored GET response.
+type CachedResponse struct {
+	Status       int // 200, or 404 for a remembered "not found"
+	Body         []byte
+	ETag         string
+	LastModified string
+	Link         string // the Link header, needed by GetAll pagination
+	StoredAt     time.Time
+}
+
+// Cache keeps responses between runs. The implementation decides, per URL,
+// whether an entry may be used without asking GitHub (fresh) and whether a
+// response is worth storing. It must be safe for concurrent use.
+type Cache interface {
+	Lookup(identity, rawURL string) (resp CachedResponse, fresh, ok bool)
+	Store(identity, rawURL string, resp CachedResponse)
+}
+
+// RequestStats counts what one client did during a run.
+type RequestStats struct {
+	Sent        int64 // HTTP requests actually sent, retries and the identity lookup included
+	NotModified int64 // 304 answers (body reused from the cache)
+	FromCache   int64 // answered from a fresh cache entry with no request at all
+	Errors      int64 // transport errors and answers with status >= 400 (404 included)
+}
+
+// Stats returns the request counters of this client.
+func (c *Client) Stats() RequestStats {
+	return RequestStats{
+		Sent:        c.sent.Load(),
+		NotModified: c.notModified.Load(),
+		FromCache:   c.fromCache.Load(),
+		Errors:      c.errCount.Load(),
+	}
+}
+
+type ctxKey int
+
+const (
+	refreshKey ctxKey = iota
+	noCacheKey
+)
+
+// WithRefresh marks ctx so no cache entry counts as fresh: every cached URL is
+// revalidated (conditional request) instead of served from TTL.
+func WithRefresh(ctx context.Context) context.Context {
+	return context.WithValue(ctx, refreshKey, true)
+}
+
+// WithoutCache marks ctx so the client neither reads nor writes its Cache.
+func WithoutCache(ctx context.Context) context.Context {
+	return context.WithValue(ctx, noCacheKey, true)
+}
+
+// Refreshing reports whether ctx was marked with WithRefresh.
+func Refreshing(ctx context.Context) bool { return flagged(ctx, refreshKey) }
+
+func flagged(ctx context.Context, k ctxKey) bool {
+	v, _ := ctx.Value(k).(bool)
+	return v
+}
+
+func (c *Client) clock() time.Time {
+	if c.now != nil {
+		return c.now()
+	}
+	return time.Now()
 }
 
 // New returns a client for the public API with the given token (may be empty).
@@ -127,7 +207,44 @@ func (c *Client) url(path string, query url.Values) string {
 	return u
 }
 
+// cacheIdentity returns the identity that scopes cache keys, resolving it once
+// per client. It is "anon" without a token, otherwise the login from GET user.
+// An empty result means the cache must be bypassed.
+func (c *Client) cacheIdentity(ctx context.Context) string {
+	c.idOnce.Do(func() {
+		if c.Token == "" {
+			c.identity = "anon"
+			return
+		}
+		var u struct {
+			Login string `json:"login"`
+		}
+		if _, err := c.get(WithoutCache(ctx), c.url("user", nil), &u); err == nil {
+			c.identity = u.Login
+		}
+	})
+	return c.identity
+}
+
 func (c *Client) get(ctx context.Context, rawURL string, out any) (http.Header, error) {
+	var cache Cache
+	var identity string
+	if c.Cache != nil && !flagged(ctx, noCacheKey) {
+		if identity = c.cacheIdentity(ctx); identity != "" {
+			cache = c.Cache
+		}
+	}
+	var entry CachedResponse
+	var have bool
+	if cache != nil {
+		var fresh bool
+		entry, fresh, have = cache.Lookup(identity, rawURL)
+		if have && fresh && !flagged(ctx, refreshKey) {
+			c.fromCache.Add(1)
+			return entryResult(entry, rawURL, out)
+		}
+	}
+
 	for attempt := 0; ; attempt++ {
 		req, err := http.NewRequestWithContext(ctx, http.MethodGet, rawURL, nil)
 		if err != nil {
@@ -139,26 +256,62 @@ func (c *Client) get(ctx context.Context, rawURL string, out any) (http.Header, 
 		if c.Token != "" {
 			req.Header.Set("Authorization", "Bearer "+c.Token)
 		}
+		if have {
+			if entry.ETag != "" {
+				req.Header.Set("If-None-Match", entry.ETag)
+			}
+			if entry.LastModified != "" {
+				req.Header.Set("If-Modified-Since", entry.LastModified)
+			}
+		}
 
+		c.sent.Add(1)
 		resp, err := c.HTTP.Do(req)
 		if err != nil {
+			c.errCount.Add(1)
 			return nil, err
 		}
 		body, err := io.ReadAll(resp.Body)
 		resp.Body.Close()
 		if err != nil {
+			c.errCount.Add(1)
 			return nil, err
+		}
+		if resp.StatusCode >= 400 {
+			c.errCount.Add(1)
 		}
 
 		switch {
+		case resp.StatusCode == http.StatusNotModified && have:
+			c.notModified.Add(1)
+			entry.StoredAt = c.clock()
+			cache.Store(identity, rawURL, entry)
+			return entryResult(entry, rawURL, out)
 		case resp.StatusCode >= 200 && resp.StatusCode < 300:
 			if out != nil {
 				if err := json.Unmarshal(body, out); err != nil {
 					return nil, fmt.Errorf("github: decoding %s: %w", rawURL, err)
 				}
 			}
+			if cache != nil {
+				cache.Store(identity, rawURL, CachedResponse{
+					Status:       http.StatusOK,
+					Body:         body,
+					ETag:         resp.Header.Get("ETag"),
+					LastModified: resp.Header.Get("Last-Modified"),
+					Link:         resp.Header.Get("Link"),
+					StoredAt:     c.clock(),
+				})
+			}
 			return resp.Header, nil
 		case resp.StatusCode == http.StatusNotFound:
+			if cache != nil {
+				cache.Store(identity, rawURL, CachedResponse{
+					Status:   http.StatusNotFound,
+					ETag:     resp.Header.Get("ETag"),
+					StoredAt: c.clock(),
+				})
+			}
 			return nil, ErrNotFound
 		}
 
@@ -174,6 +327,29 @@ func (c *Client) get(ctx context.Context, rawURL string, out any) (http.Header, 
 			return nil, err
 		}
 	}
+}
+
+// entryResult answers a request from a stored entry.
+func entryResult(e CachedResponse, rawURL string, out any) (http.Header, error) {
+	if e.Status == http.StatusNotFound {
+		return nil, ErrNotFound
+	}
+	if out != nil {
+		if err := json.Unmarshal(e.Body, out); err != nil {
+			return nil, fmt.Errorf("github: decoding cached %s: %w", rawURL, err)
+		}
+	}
+	h := http.Header{}
+	if e.Link != "" {
+		h.Set("Link", e.Link)
+	}
+	if e.ETag != "" {
+		h.Set("ETag", e.ETag)
+	}
+	if e.LastModified != "" {
+		h.Set("Last-Modified", e.LastModified)
+	}
+	return h, nil
 }
 
 // rateLimitWait reports whether resp is a rate-limit response and how long to wait.

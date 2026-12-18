@@ -14,6 +14,8 @@ import (
 	"os/signal"
 	"runtime/debug"
 	"syscall"
+
+	"github.com/Aliexe-code/dibs/internal/github"
 )
 
 // version is set at build time: -ldflags "-X main.version=v0.1.0".
@@ -41,7 +43,12 @@ Commands:
   flaky  run [flags] <packages...> [-- go test flags]
                            Run tests many times and find the ones that fail sometimes.
   doctor [flags]           Check token, rate limits, cache and terminal.
+  cache  info|clear        Show or delete the on-disk response cache.
   version                  Print the version
+
+Global flags (any command, before a literal "--"):
+  --refresh                Recheck cached repo data with GitHub instead of reusing it.
+  --no-cache               Do not read or write the response cache.
 
 Run "dibs <command> -h" for command flags.
 
@@ -72,7 +79,14 @@ func run(ctx context.Context, args []string, stdout, stderr io.Writer) error {
 		fmt.Fprint(stderr, usage)
 		return errUsage
 	}
+	ctx, args = applyGlobalFlags(ctx, args)
+	if len(args) == 0 {
+		fmt.Fprint(stderr, usage)
+		return errUsage
+	}
 	switch cmd, rest := args[0], args[1:]; cmd {
+	case "cache":
+		return runCache(ctx, rest, stdout, stderr)
 	case "health":
 		return runHealth(ctx, rest, stdout, stderr)
 	case "check":
@@ -103,6 +117,38 @@ func run(ctx context.Context, args []string, stdout, stderr io.Writer) error {
 		fmt.Fprintf(stderr, "dibs: unknown command %q\n\n%s", cmd, usage)
 		return errUsage
 	}
+}
+
+// applyGlobalFlags strips the global flags from args and marks ctx with them.
+func applyGlobalFlags(ctx context.Context, args []string) (context.Context, []string) {
+	args, noCache, refresh := stripGlobalFlags(args)
+	if noCache {
+		ctx = github.WithoutCache(ctx)
+	}
+	if refresh {
+		ctx = github.WithRefresh(ctx)
+	}
+	return ctx, args
+}
+
+// stripGlobalFlags removes --no-cache and --refresh (also with one dash) from
+// args, up to a literal "--": everything after it belongs to the command, as in
+// "dibs flaky run ./... -- -refresh".
+func stripGlobalFlags(args []string) (rest []string, noCache, refresh bool) {
+	rest = make([]string, 0, len(args))
+	for i, a := range args {
+		switch a {
+		case "--":
+			return append(rest, args[i:]...), noCache, refresh
+		case "--no-cache", "-no-cache":
+			noCache = true
+		case "--refresh", "-refresh":
+			refresh = true
+		default:
+			rest = append(rest, a)
+		}
+	}
+	return rest, noCache, refresh
 }
 
 // parseFlags parses flags that may appear before, between or after positional

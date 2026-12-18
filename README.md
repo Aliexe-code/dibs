@@ -326,7 +326,47 @@ at zero. Exit codes: 0 when nothing failed (warnings are fine), 1 when any check
 
 Flags: `--json`.
 
-All commands accept `--json` for scripting.
+### `dibs cache info [--json]` and `dibs cache clear`
+
+`dibs cache info` shows where the response cache lives, how many entries it holds and how big it
+is. `dibs cache clear` deletes every entry and says how many it removed. See [Cache](#cache).
+
+```console
+$ dibs cache info
+location  /home/alice/.cache/dibs/http
+entries   412
+size      9.3 MiB (limit 200.0 MiB)
+```
+
+All commands accept `--json` for scripting, and `--refresh` and `--no-cache` (see [Cache](#cache)).
+
+## Cache
+
+dibs keeps GitHub responses on disk between runs, so `watch`, `tui`, `rules`, `health` and `who`
+spend less time and fewer API requests. It lives in `dibs/http` under your user cache directory
+(`~/.cache/dibs/http` on Linux).
+
+There are two kinds of data:
+
+- **Issue data is always rechecked with GitHub.** Searches, issues, comments, timelines and pull
+  requests are never served without asking first. dibs sends the stored `ETag`, and GitHub either
+  answers "not modified" or sends the new data. A verdict is therefore never stale, and a "not
+  modified" answer does not count against your core rate limit (searches still count against the
+  search limit).
+- **Slow repo data is reused for 24 hours.** Repo metadata, the contents of files such as
+  CONTRIBUTING and workflow files, the latest release and the commit list used by `rules`,
+  `health` and `who` rarely change, so they are not requested again within a day.
+
+Flags that work on every command:
+
+- `--refresh` asks GitHub again about everything, including data that would be reused for 24 hours.
+  In `dibs tui`, `R` does the same.
+- `--no-cache` neither reads nor writes the cache for that run.
+
+The cache holds at most 200 MB; the oldest entries are removed first. Entries are kept per
+GitHub account, so two logins never share data. Your token is never stored and never part of a
+cache key. The directory is private to you (mode 0700) and so are the files (0600). A damaged
+entry is treated as missing. `dibs doctor` reports the cache, and `dibs cache clear` empties it.
 
 ## Roadmap
 

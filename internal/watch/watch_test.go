@@ -4,6 +4,8 @@ package watch
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"net/http"
@@ -16,6 +18,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/Aliexe-code/dibs/internal/cache"
 	"github.com/Aliexe-code/dibs/internal/check"
 	"github.com/Aliexe-code/dibs/internal/find"
 	"github.com/Aliexe-code/dibs/internal/github"
@@ -736,5 +739,90 @@ func TestRunContextCancelledDuringPoll(t *testing.T) {
 	}
 	if onErrorCalls != 0 {
 		t.Fatalf("OnError called %d times, want 0: cancellation is not a poll failure", onErrorCalls)
+	}
+}
+
+// A second poll over unchanged issues must cost only conditional requests that
+// GitHub answers with 304.
+func TestRunSecondPollOnlyConditionalRequests(t *testing.T) {
+	fake := &fakeGitHub{items: []github.Issue{
+		issue("o/r", 1, "First bug", daysAgo(5)),
+		issue("o/r", 2, "Second bug", daysAgo(5)),
+	}}
+
+	var mu sync.Mutex
+	var total, conditional, notModified int
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		rec := httptest.NewRecorder()
+		fake.handle(rec, r)
+		sum := sha256.Sum256(rec.Body.Bytes())
+		etag := `"` + hex.EncodeToString(sum[:8]) + `"`
+		inm := r.Header.Get("If-None-Match")
+		mu.Lock()
+		total++
+		if inm != "" {
+			conditional++
+		}
+		mu.Unlock()
+		w.Header().Set("ETag", etag)
+		if inm == etag {
+			mu.Lock()
+			notModified++
+			mu.Unlock()
+			w.WriteHeader(http.StatusNotModified)
+			return
+		}
+		w.WriteHeader(rec.Code)
+		w.Write(rec.Body.Bytes())
+	}))
+	t.Cleanup(srv.Close)
+
+	store, err := cache.Open(filepath.Join(t.TempDir(), "http"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	c := github.New("")
+	c.BaseURL = srv.URL
+	c.MaxRetries = 0
+	c.Cache = store
+
+	var firstPoll int
+	var afterFirst github.RequestStats
+	sleep := func(context.Context, time.Duration) error {
+		mu.Lock()
+		firstPoll = total
+		mu.Unlock()
+		afterFirst = c.Stats()
+		return nil
+	}
+	err = Run(context.Background(), c, findQuery(), Options{
+		Interval:  time.Minute,
+		Polls:     2,
+		StatePath: filepath.Join(t.TempDir(), "state.json"),
+		Now:       fixedNow,
+		Sleep:     sleep,
+	}, func(check.Report) {})
+	if err != nil {
+		t.Fatalf("Run: %v", err)
+	}
+
+	mu.Lock()
+	defer mu.Unlock()
+	if firstPoll < 5 { // search + timeline and comments for two issues
+		t.Fatalf("first poll sent %d requests, want at least 5", firstPoll)
+	}
+	second := total - firstPoll
+	if second != firstPoll {
+		t.Fatalf("second poll sent %d requests, first sent %d", second, firstPoll)
+	}
+	if conditional != second {
+		t.Fatalf("conditional requests = %d, want all %d of the second poll", conditional, second)
+	}
+	if notModified != second {
+		t.Fatalf("304 answers = %d, want %d", notModified, second)
+	}
+	st := c.Stats()
+	if st.NotModified != int64(second) || st.Sent-afterFirst.Sent != int64(second) || st.Errors != 0 {
+		t.Fatalf("stats = %+v (after first poll %+v), want %d 304s", st, afterFirst, second)
 	}
 }

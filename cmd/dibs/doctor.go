@@ -56,6 +56,7 @@ func runDoctor(ctx context.Context, args []string, stdout, stderr io.Writer) err
 	client.MaxRetries = 0 // never wait out a rate limit
 	report := doctor.Run(ctx, doctor.Deps{
 		GitHub:      client,
+		CacheStats:  doctorCacheStats,
 		TokenSource: source,
 		Getenv:      os.Getenv,
 		IsTerminal:  doctorIsTerminal(stdout),

@@ -458,8 +458,12 @@ func (m *model) goTo(t tab) tea.Cmd {
 	return nil
 }
 
-// refresh reloads what is on screen.
+// refresh reloads what is on screen. The reload bypasses cache TTLs, so R
+// really asks GitHub again; the loaders capture m.ctx when they are built.
 func (m *model) refresh() tea.Cmd {
+	parent := m.ctx
+	m.ctx = github.WithRefresh(parent)
+	defer func() { m.ctx = parent }()
 	if top := m.top(); top != nil {
 		switch top.kind {
 		case screenPR:

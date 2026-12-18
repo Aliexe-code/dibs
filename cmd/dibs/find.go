@@ -38,7 +38,12 @@ Flags:
 
 // findNewClient builds the GitHub client; replaceable in tests.
 var findNewClient = func() *github.Client {
-	return github.New(github.TokenFromEnv())
+	c := github.New(github.TokenFromEnv())
+	// Assign only a non-nil store: a nil *Store in the interface would not be nil.
+	if store, err := cacheOpen(); err == nil && store != nil {
+		c.Cache = store
+	}
+	return c
 }
 
 // labelFlags collects repeated --label flags.

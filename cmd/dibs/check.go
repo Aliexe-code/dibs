@@ -56,7 +56,7 @@ func runCheck(ctx context.Context, args []string, stdout, stderr io.Writer) erro
 		return err
 	}
 
-	client := github.New(github.TokenFromEnv())
+	client := findNewClient()
 	now := time.Now()
 	rep, err := check.Run(ctx, client, ref, now, time.Duration(*staleDays)*24*time.Hour)
 	if errors.Is(err, github.ErrNotFound) {

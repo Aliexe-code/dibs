@@ -17,6 +17,7 @@ import (
 	"github.com/charmbracelet/colorprofile"
 	"github.com/charmbracelet/x/ansi"
 
+	"github.com/Aliexe-code/dibs/internal/github"
 	"github.com/Aliexe-code/dibs/internal/mine"
 )
 
@@ -644,4 +645,22 @@ func TestLightAndDarkThemesDiffer(t *testing.T) {
 		t.Error("a light background renders exactly like a dark one")
 	}
 	golden(t, "my-prs-light", h.view()+"\n")
+}
+
+func TestRefreshBypassesCacheTTL(t *testing.T) {
+	f := &fakes{}
+	h := newTestModel(t, f.sources())
+	h.press("R")
+	f.mu.Lock()
+	ctxs := append([]context.Context(nil), f.mineCtxs...)
+	f.mu.Unlock()
+	if len(ctxs) != 2 {
+		t.Fatalf("Mine called %d times, want 2", len(ctxs))
+	}
+	if github.Refreshing(ctxs[0]) {
+		t.Error("the initial load must use the cache normally")
+	}
+	if !github.Refreshing(ctxs[1]) {
+		t.Error("R must reload with github.WithRefresh")
+	}
 }
