@@ -35,14 +35,7 @@ var doctorNewClient = func() (*github.Client, string) {
 }
 
 // doctorIsTerminal reports whether w is a terminal. Tests replace it.
-var doctorIsTerminal = func(w io.Writer) bool {
-	f, ok := w.(*os.File)
-	if !ok {
-		return false
-	}
-	fi, err := f.Stat()
-	return err == nil && fi.Mode()&os.ModeCharDevice != 0
-}
+var doctorIsTerminal = isTerminal
 
 func runDoctor(ctx context.Context, args []string, stdout, stderr io.Writer) error {
 	fs := flag.NewFlagSet("doctor", flag.ContinueOnError)

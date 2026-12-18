@@ -157,6 +157,7 @@ func TestInvalidToken(t *testing.T) {
 func TestNoToken(t *testing.T) {
 	rate := healthyRate()
 	delete(rate, "graphql")
+	rate["core"] = &bucket{Limit: 60, Remaining: 60, Reset: now.Add(time.Hour).Unix()}
 	f := &fake{rate: rate}
 	d := deps(f.serve(t))
 	d.TokenSource = ""
@@ -169,6 +170,9 @@ func TestNoToken(t *testing.T) {
 	}
 	if strings.Contains(names(r), "scopes") {
 		t.Error("scopes present without token")
+	}
+	if c := byName(t, r, "core"); c.Status != Warn || c.Detail != "60/60 left, resets in 1h; unauthenticated, so only 60 requests an hour" {
+		t.Errorf("core = %+v", c)
 	}
 	if c := byName(t, r, "graphql"); c.Status != OK || c.Detail != "not available unauthenticated" {
 		t.Errorf("graphql = %+v", c)
@@ -292,7 +296,7 @@ func TestWriteTextGolden(t *testing.T) {
 	var buf bytes.Buffer
 	Run(context.Background(), d).WriteText(&buf)
 	want := `ok    token     from $GITHUB_TOKEN, logged in as octocat
-ok    scopes    classic token, scopes: (none); dibs only reads public data, so no scope is required
+ok    scopes    classic token, scopes: (none); every dibs command only reads public data, so none is required
 ok    core      4990/5000 left, resets in 12m
 ok    search    30/30 left, resets in 12m
 ok    graphql   5000/5000 left, resets in 1h5m

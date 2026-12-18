@@ -71,6 +71,9 @@ type Deps struct {
 	Now         time.Time
 }
 
+// rateBuckets are the rate-limit buckets doctor reports, in output order.
+var rateBuckets = []string{"core", "search", "graphql"}
+
 type bucket struct {
 	Limit     int   `json:"limit"`
 	Remaining int   `json:"remaining"`
@@ -101,13 +104,13 @@ func Run(ctx context.Context, d Deps) Report {
 				if s == "" {
 					s = "(none)"
 				}
-				add("scopes", OK, "classic token, scopes: "+s+"; dibs only reads public data, so no scope is required")
+				add("scopes", OK, "classic token, scopes: "+s+"; every dibs command only reads public data, so none is required")
 			} else {
 				add("scopes", OK, "fine-grained or app token; public read access is all dibs needs")
 			}
 		case errors.As(err, &apiErr) && apiErr.Status == 401:
 			// The API message is not echoed: it could carry credentials.
-			add("token", Fail, fmt.Sprintf("from %s: rejected by GitHub (HTTP 401: bad credentials)", d.TokenSource))
+			add("token", Fail, fmt.Sprintf("from %s: rejected by GitHub (%s)", d.TokenSource, describe(err)))
 		case errors.As(err, &apiErr):
 			add("token", Fail, fmt.Sprintf("from %s: GitHub answered %s", d.TokenSource, describe(err)))
 		default:
@@ -119,11 +122,11 @@ func Run(ctx context.Context, d Deps) Report {
 		Resources map[string]*bucket `json:"resources"`
 	}
 	if _, err := d.GitHub.GetHeader(ctx, "rate_limit", nil, &rl); err != nil {
-		for _, n := range []string{"core", "search", "graphql"} {
+		for _, n := range rateBuckets {
 			add(n, Fail, "cannot read rate limits: "+describe(err))
 		}
 	} else {
-		for _, n := range []string{"core", "search", "graphql"} {
+		for _, n := range rateBuckets {
 			b := rl.Resources[n]
 			switch {
 			case b == nil && !hasToken:
@@ -137,7 +140,14 @@ func Run(ctx context.Context, d Deps) Report {
 				} else if b.Remaining*10 < b.Limit {
 					s = Warn
 				}
-				add(n, s, fmt.Sprintf("%d/%d left, resets in %s", b.Remaining, b.Limit, resetIn(b.Reset, d.Now)))
+				detail := fmt.Sprintf("%d/%d left, resets in %s", b.Remaining, b.Limit, resetIn(b.Reset, d.Now))
+				if n == "core" && !hasToken {
+					detail += "; unauthenticated, so only 60 requests an hour"
+					if s == OK {
+						s = Warn
+					}
+				}
+				add(n, s, detail)
 			}
 		}
 	}
@@ -193,8 +203,11 @@ func resetIn(reset int64, now time.Time) string {
 	if dur < time.Minute {
 		return "0m"
 	}
-	s := dur.Round(time.Minute).String()
-	return strings.TrimSuffix(s, "0s")
+	s := strings.TrimSuffix(dur.Round(time.Minute).String(), "0s") // "1h5m0s" -> "1h5m"
+	if strings.HasSuffix(s, "h0m") {
+		s = strings.TrimSuffix(s, "0m") // "2h0m" -> "2h"
+	}
+	return s
 }
 
 func humanBytes(n int64) string {

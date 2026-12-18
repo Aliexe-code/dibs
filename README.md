@@ -312,7 +312,7 @@ versions. The token itself is never printed.
 ```console
 $ dibs doctor
 ok    token     from $GITHUB_TOKEN, logged in as octocat
-ok    scopes    classic token, scopes: (none); dibs only reads public data, so no scope is required
+ok    scopes    classic token, scopes: (none); every dibs command only reads public data, so none is required
 ok    core      4990/5000 left, resets in 42m
 ok    search    30/30 left, resets in 1m
 ok    graphql   5000/5000 left, resets in 59m
