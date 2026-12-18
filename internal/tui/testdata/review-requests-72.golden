@@ -1,10 +1,10 @@
  dibs · alice
   1 My PRs · 2 Find · 3 Review requests · 4 Watch
 
-▸ etcd-io/etcd#19002  server: fix lease renewa…  by @carol  updated   3d
-  etcd-io/raft#310    tracker: add a progress …  by @dave   updated  13d
-  etcd-io/bbolt#12    a very old review          by @erin   updated 146d
-
+  PR                  TITLE                              AUTHOR  UPDATED
+▸ etcd-io/etcd#19002  server: fix lease renewal race     @carol       3d
+  etcd-io/raft#310    tracker: add a progress test       @dave       13d
+  etcd-io/bbolt#12    a very old review                  @erin      146d
 
 
 

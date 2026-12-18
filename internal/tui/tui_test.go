@@ -57,7 +57,7 @@ func TestTabSwitching(t *testing.T) {
 	h.press("2")
 	h.contains(`dibs tui org:etcd-io --label "good first issue"`)
 	h.press("3")
-	h.contains("server: fix lease renewal race", "by @carol")
+	h.contains("AUTHOR", "server: fix lease renewal race", "@carol")
 	h.lacks("org:etcd-io")
 	h.press("1")
 	h.contains("etcd-io/bbolt#1366")
@@ -526,21 +526,44 @@ func TestColumnsAlignAcrossRows(t *testing.T) {
 			t.Errorf("%d wide: repo %v reason %v age end %v:\n%s", w, repos, starts, ends, h.view())
 		}
 
-		// Review requests: by and updated start at one offset on every row, and
-		// the age ends at one offset even when its digit count differs.
-		h.press("3")
-		var bys, upds, rends []int
-		for _, l := range strings.Split(h.view(), "\n") {
-			if i := strings.Index(l, "updated"); i >= 0 {
-				upds = append(upds, col(l, i))
-				bys = append(bys, col(l, strings.Index(l, "by @")))
-				rends = append(rends, ansi.StringWidth(strings.TrimRight(l, " ")))
-			}
+		// The header names the same columns: PR over repo#n, REASON over the
+		// reason, and the right-aligned SINCE ends where the ages end.
+		head := lineWith(h.view(), "REASON")
+		if col(head, strings.Index(head, " PR ")+1) != repos[0] || col(head, strings.Index(head, "REASON")) != starts[0] ||
+			col(head, strings.Index(head, "SINCE")+len("SINCE")) != ends[0] {
+			t.Errorf("%d wide: header %q does not line up with repo %d reason %d age end %d", w, head, repos[0], starts[0], ends[0])
 		}
-		if len(upds) != 3 || distinct(bys...) != 1 || distinct(upds...) != 1 || distinct(rends...) != 1 {
-			t.Errorf("%d wide: by %v updated %v end %v:\n%s", w, bys, upds, rends, h.view())
+
+		// Review requests: AUTHOR and the @author start at one offset on every
+		// row, and UPDATED and the ages end at one offset even when their digit
+		// count differs.
+		h.press("3")
+		var bys, rends []int
+		for _, l := range strings.Split(h.view(), "\n") {
+			switch {
+			case strings.Contains(l, "AUTHOR"):
+				bys = append(bys, col(l, strings.Index(l, "AUTHOR")))
+			case strings.Contains(l, "#") && strings.Contains(l, " @"):
+				bys = append(bys, col(l, strings.Index(l, " @")+1))
+			default:
+				continue
+			}
+			rends = append(rends, ansi.StringWidth(strings.TrimRight(l, " ")))
+		}
+		if len(bys) != 4 || distinct(bys...) != 1 || distinct(rends...) != 1 {
+			t.Errorf("%d wide: author %v end %v:\n%s", w, bys, rends, h.view())
 		}
 	}
+}
+
+// lineWith is the first line of view that contains s, or "".
+func lineWith(view, s string) string {
+	for _, l := range strings.Split(view, "\n") {
+		if strings.Contains(l, s) {
+			return l
+		}
+	}
+	return ""
 }
 
 func TestReasonOutranksTitle(t *testing.T) {

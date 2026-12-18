@@ -30,7 +30,8 @@ func TestFindLoadsLazilyOnFirstShow(t *testing.T) {
 	if f.numFind() != 1 {
 		t.Fatalf("Find called %d times, want 1", f.numFind())
 	}
-	h.contains("FREE", "STALE-CLAIM", "etcd-io/bbolt#1400", "etcd-io/etcd#19001", "120 comments", "1 comment", "146d")
+	h.contains("VERDICT", "ISSUE", "OPENED", "ACTIVE", "COMMENTS", "TITLE",
+		"FREE", "STALE-CLAIM", "etcd-io/bbolt#1400", "etcd-io/etcd#19001", "   120  ", "146d")
 	h.contains("scanned 42 issues · kept 3 · dropped: HAS-OPEN-PR 20, CLAIMED 15, TRACKING 3 · errors 1")
 	h.press("1", "2", "tab", "tab", "tab") // shown again and again: no new load
 	if f.numFind() != 1 {

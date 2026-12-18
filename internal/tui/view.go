@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"charm.land/bubbles/v2/key"
+	"charm.land/bubbles/v2/list"
 	"charm.land/bubbles/v2/progress"
 	tea "charm.land/bubbletea/v2"
 	"charm.land/lipgloss/v2"
@@ -386,7 +387,21 @@ func (m *model) body() string {
 	case stateEmpty:
 		return m.message(m.emptyText())
 	}
-	return m.activeList().View()
+	return m.listView(m.activeList())
+}
+
+// listView is a list with its column header: the list's own first line (blank,
+// or the filter box while filtering), then the header, then the rows. The list
+// is one line shorter than the body to make room, so the header never scrolls.
+func (m *model) listView(l *list.Model) string {
+	v := l.View()
+	items := l.Items()
+	if len(items) == 0 {
+		return v
+	}
+	head := newRowDelegate(&m.th, m.src.Now, items).header(items[0], l.Width())
+	first, rest, _ := strings.Cut(v, "\n")
+	return first + "\n" + head + "\n" + rest
 }
 
 func (m *model) loadingView() string {

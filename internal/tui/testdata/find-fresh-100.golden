@@ -1,0 +1,20 @@
+ dibs · alice · org:etcd-io --label "good first issue"
+  1 My PRs · 2 Find · 3 Review requests · 4 Watch
+
+  VERDICT      ISSUE                          OPENED  ACTIVE  COMMENTS  TITLE
+▸ FREE         etcd-io/bbolt#1402           new   5h      5h         0  db: document the freelist s…
+  FREE         etcd-io/raft#88              new   6d      3d         2  tracker: add a progress test
+  FREE         etcd-io/bbolt#1300                20d      9d         1  cmd: print page stats as JS…
+  FREE         kubernetes/kubernetes#99999      146d      2d        12  kubelet: stop leaking a gor…
+  STALE-CLAIM  etcd-io/etcd#19001           new   3d      1d         4  server: lease renewal can r…
+
+
+
+
+
+
+
+
+
+ scanned 30 issues · kept 5 · dropped: CLAIMED 25 · errors 0
+s search • enter details • o open • g go to • r rules • / filter • R refresh • ? help • q quit …

@@ -179,7 +179,7 @@ func TestRunFindTableOutput(t *testing.T) {
 		t.Errorf("COMMENTS for o/r#1 should be the total 28, got line %q", line)
 	}
 	for _, want := range []string{
-		"VERDICT", "ISSUE", "ACTIVE", "COMMENTS", "TITLE",
+		"VERDICT", "ISSUE", "OPENED", "ACTIVE", "COMMENTS", "TITLE",
 		"FREE", "o/r#1", "Panic in Open", "3d ago",
 		"  https://github.com/o/r/issues/1",
 		"STALE-CLAIM", "o/r#3", "Stale claimed bug",
@@ -189,6 +189,15 @@ func TestRunFindTableOutput(t *testing.T) {
 		if !strings.Contains(s, want) {
 			t.Errorf("output missing %q:\n%s", want, s)
 		}
+	}
+	if got := strings.Fields(strings.SplitN(s, "\n", 2)[0]); strings.Join(got, " ") != "VERDICT ISSUE OPENED ACTIVE COMMENTS TITLE" {
+		t.Errorf("header = %q, want VERDICT ISSUE OPENED ACTIVE COMMENTS TITLE", got)
+	}
+	if line := lineContaining(s, "o/r#1"); !strings.Contains(line, "3d ago new") {
+		t.Errorf("o/r#1 was opened 3 days ago and should be marked new, got line %q", line)
+	}
+	if line := lineContaining(s, "o/r#3"); strings.Contains(line, " new ") {
+		t.Errorf("o/r#3 was opened 50 days ago and should not be marked new, got line %q", line)
 	}
 	if strings.Contains(s, "Freshly claimed bug") {
 		t.Errorf("output should hide the freshly claimed issue:\n%s", s)

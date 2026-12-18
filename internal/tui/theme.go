@@ -34,6 +34,9 @@ type theme struct {
 	selected lipgloss.Style // title of the selected row
 	label    lipgloss.Style // "Reason:" in the detail view
 	tag      lipgloss.Style // issue labels and query tags
+	head     lipgloss.Style // column header row of a list
+	fresh    lipgloss.Style // a recently opened issue: the "new" marker and its age
+	labels   lipgloss.Style // issue labels in a list row
 	pill     lipgloss.Style // prompt mode badge ("SEARCH", "GO TO", "SAVE AS")
 	box      lipgloss.Style // rounded-border card for prompts and loading
 	warnBox  lipgloss.Style // rounded-border card for notices
@@ -74,6 +77,9 @@ func newTheme(dark bool) theme {
 		selected: fg("#111827", "#FFFFFF").Bold(true),
 		label:    fg("#57606A", "#8B949E"),
 		tag:      lipgloss.NewStyle().Foreground(pick("#0969DA", "#79C0FF")).Background(pick("#DDF4FF", "#1C2D42")).Padding(0, 1),
+		head:     fg("#57606A", "#8B949E").Bold(true),
+		fresh:    fg("#0E7C86", "#56D4DD"),
+		labels:   fg("#8250DF", "#D2A8FF"),
 		pill:     lipgloss.NewStyle().Foreground(pillFg).Background(accentCol).Bold(true).Padding(0, 1),
 		box:      lipgloss.NewStyle().Border(lipgloss.RoundedBorder()).BorderForeground(accentCol).Padding(0, 1),
 		warnBox:  lipgloss.NewStyle().Border(lipgloss.RoundedBorder()).BorderForeground(warnCol).Padding(0, 1),

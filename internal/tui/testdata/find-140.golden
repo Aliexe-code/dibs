@@ -1,10 +1,10 @@
  dibs · alice · org:etcd-io --label "good first issue"
   1 My PRs · 2 Find · 3 Review requests · 4 Watch
 
-▸ STALE-CLAIM  etcd-io/bbolt#1400             1d    3 comments  db: Open accepts a file truncated below meta.Pgid, then faults on the first…
-  STALE-CLAIM  etcd-io/etcd#19001            13d     1 comment  server: lease renewal can race with revoke
-  FREE         kubernetes/kubernetes#99999  146d  120 comments  kubelet: stop leaking a goroutine in the pod worker
-
+  VERDICT      ISSUE                        OPENED  ACTIVE  COMMENTS  LABELS                        TITLE
+▸ STALE-CLAIM  etcd-io/bbolt#1400              21d      1d         3  good first issue, help want…  db: Open accepts a file truncated below…
+  STALE-CLAIM  etcd-io/etcd#19001              33d     13d         1  good first issue, help want…  server: lease renewal can race with rev…
+  FREE         kubernetes/kubernetes#99999    166d    146d       120  good first issue, help want…  kubelet: stop leaking a goroutine in th…
 
 
 
