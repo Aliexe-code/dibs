@@ -621,6 +621,7 @@ Use `--json` for scripts and CI.
 - **v0.5**: `doctor` (done — token, rate limits, cache and terminal checks), response cache (done — `--refresh`, `--no-cache`, `dibs cache`), scan progress (done — progress line, named failures with retry, `--max-requests`)
 - **v0.6**: search from the TUI with saved and recent queries (`config.json`, done), go to any issue or repo (`g`, done), Watch tab in the TUI (done), bare `dibs` opens the TUI (done), Homebrew tap (done)
 - **v0.7**: `dibs upgrade` (done — self-update with checksum checks, replaces the install scripts), opt-in `preflight` (done — local checks before a PR), faster loading (done — My PRs rows appear at once and fill in, fewer requests, connection and response reuse)
+- **v0.7.1, v0.7.2**: nothing waits forever (done — stale watch locks are taken over, a clear `dibs upgrade` message while release binaries upload, CI time limits), full PR history when you open a My PRs row (done), progress during an `F` retry (done)
 - **Later**: CV export, project recommendations
 
 ## Contributing
