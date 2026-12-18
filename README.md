@@ -25,6 +25,9 @@ VERDICT  HAS-OPEN-PR
 
 ## Install
 
+There are no install scripts: dibs is installed with Homebrew, `go install`, or a release
+archive, and it updates itself with `dibs upgrade` (see [Upgrade](#upgrade)).
+
 ### Quick install
 
 With [Homebrew](https://brew.sh) (macOS and Linux):
@@ -33,35 +36,18 @@ With [Homebrew](https://brew.sh) (macOS and Linux):
 brew install Aliexe-code/tap/dibs
 ```
 
-Without Homebrew, on macOS and Linux:
+Without Homebrew, download the archive for your OS and CPU (Linux, macOS or Windows; amd64 or
+arm64) and `checksums.txt` from the [releases page](https://github.com/Aliexe-code/dibs/releases),
+check the archive, and put the `dibs` binary somewhere on your `PATH`:
 
 ```sh
-curl -fsSL https://raw.githubusercontent.com/Aliexe-code/dibs/main/install.sh | sh
+grep ' dibs_0.5.0_linux_amd64.tar.gz$' checksums.txt | sha256sum -c -   # shasum -a 256 -c - on macOS
+tar -xzf dibs_0.5.0_linux_amd64.tar.gz dibs
+mkdir -p ~/.local/bin && mv dibs ~/.local/bin/
 ```
 
-Windows (PowerShell):
-
-```powershell
-irm https://raw.githubusercontent.com/Aliexe-code/dibs/main/install.ps1 | iex
-```
-
-The installer picks the right release binary for your OS and CPU, verifies it against the
-release's `checksums.txt`, and puts it in `~/.local/bin` (macOS and Linux) or
-`%LOCALAPPDATA%\Programs\dibs` (Windows, added to your user `PATH`). If the directory is not on your
-`PATH` it tells you the line to add.
-
-Two environment variables change that:
-
-- `DIBS_VERSION`: the release to install, such as `v0.5.0` (default: the latest).
-- `DIBS_INSTALL_DIR`: where to put the binary.
-
-```sh
-curl -fsSL https://raw.githubusercontent.com/Aliexe-code/dibs/main/install.sh | DIBS_VERSION=v0.5.0 DIBS_INSTALL_DIR=/usr/local/bin sh
-```
-
-Writing to `/usr/local/bin` usually needs `sudo`; put it right before the variables so they reach
-the script: `... | sudo DIBS_INSTALL_DIR=/usr/local/bin sh`. Prefer to read the script
-first? It is short: [install.sh](install.sh) and [install.ps1](install.ps1).
+On Windows the archive is a zip: unzip `dibs_0.5.0_windows_amd64.zip` and put `dibs.exe`
+somewhere on your `PATH`, such as `%LOCALAPPDATA%\Programs\dibs`.
 
 ### Other ways
 
@@ -71,10 +57,6 @@ With Go 1.26 or newer:
 go install github.com/Aliexe-code/dibs/cmd/dibs@latest
 ```
 
-Or download an archive for Linux, macOS or Windows (amd64 or arm64) from the
-[releases page](https://github.com/Aliexe-code/dibs/releases), check it against `checksums.txt`
-(`sha256sum -c --ignore-missing checksums.txt`), and put the `dibs` binary somewhere on your `PATH`.
-
 ### Get started
 
 1. Sign in with `gh auth login`, or set a token (see [Authentication](#authentication)).
@@ -83,19 +65,28 @@ Or download an archive for Linux, macOS or Windows (amd64 or arm64) from the
 
 ### Upgrade
 
-Use the same tool you installed with:
+`dibs upgrade` replaces the running binary with the latest release. It downloads the archive for
+your OS and CPU, checks it against the release's `checksums.txt`, and puts it in place:
 
-- Homebrew: `brew upgrade dibs`
-- The installer: run it again.
-- Go: `go install github.com/Aliexe-code/dibs/cmd/dibs@latest`
+```sh
+dibs upgrade
+```
+
+- `dibs upgrade --version v0.5.0` installs a specific release (`0.5.0` works too).
+- `dibs upgrade --dir /usr/local/bin` installs somewhere else; writing there usually needs `sudo`.
+- `dibs upgrade --check` only reports whether a newer release exists.
+
+Homebrew installs are upgraded with `brew upgrade dibs` (`dibs upgrade` refuses to overwrite them);
+an install from `go install` is updated by running `go install
+github.com/Aliexe-code/dibs/cmd/dibs@latest` again.
 
 ### Uninstall
 
 With Homebrew: `brew uninstall dibs`. Otherwise delete the binary: `~/.local/bin/dibs` (or the
-`DIBS_INSTALL_DIR` you chose) on macOS and Linux,
-`%LOCALAPPDATA%\Programs\dibs\dibs.exe` on Windows, `$(go env GOPATH)/bin/dibs` if you used
-`go install`. To remove cached data too, delete `~/.cache/dibs` (Linux), `~/Library/Caches/dibs`
-(macOS) or `%LocalAppData%\dibs` (Windows).
+directory you gave `dibs upgrade --dir`) on macOS and Linux, `%LOCALAPPDATA%\Programs\dibs\dibs.exe`
+on Windows if that is where you put it, or `$(go env GOPATH)/bin/dibs` if you used `go install`.
+To remove cached data too, delete `~/.cache/dibs` (Linux), `~/Library/Caches/dibs` (macOS) or
+`%LocalAppData%\dibs` (Windows).
 
 ### Build from source
 
@@ -450,6 +441,22 @@ location  /home/alice/.cache/dibs/http
 entries   412
 size      9.3 MiB (limit 200.0 MiB)
 ```
+
+### `dibs upgrade [flags]`
+
+Replace the running binary with a release from GitHub, checked against the release's
+`checksums.txt`. With no flags it installs the latest release over the binary you are running;
+running it again later is how dibs updates itself.
+
+```console
+$ dibs upgrade
+downloading dibs v0.5.0 (linux/amd64)
+installed dibs v0.5.0 to /home/alice/.local/bin/dibs
+```
+
+Flags: `--version TAG` (install a specific release, such as `v0.5.0`), `--dir DIR` (install
+elsewhere), `--check` (only report whether a newer release exists). A Homebrew install is left
+alone: `dibs upgrade` says so and you run `brew upgrade dibs` instead. See [Upgrade](#upgrade).
 
 All commands accept `--json` for scripting, and `--refresh` and `--no-cache` (see [Cache](#cache)).
 

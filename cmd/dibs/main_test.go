@@ -33,7 +33,7 @@ func TestParseFlagsInterspersed(t *testing.T) {
 }
 
 func TestRunUsageErrors(t *testing.T) {
-	for _, args := range [][]string{nil, {"nope"}, {"health"}, {"check"}, {"health", "--bogus"}} {
+	for _, args := range [][]string{nil, {"nope"}, {"health"}, {"check"}, {"health", "--bogus"}, {"upgrade", "extra"}} {
 		var out, errOut bytes.Buffer
 		if err := run(context.Background(), args, &out, &errOut); !errors.Is(err, errUsage) {
 			t.Errorf("run(%q) = %v, want usage error", args, err)
