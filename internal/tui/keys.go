@@ -2,7 +2,11 @@
 
 package tui
 
-import "charm.land/bubbles/v2/key"
+import (
+	"slices"
+
+	"charm.land/bubbles/v2/key"
+)
 
 // keyMap holds every binding the root model handles itself. The list widget
 // owns movement and "/" filtering; they appear here only to show help for them.
@@ -20,6 +24,13 @@ type keyMap struct {
 	help             key.Binding
 	quit             key.Binding
 	forceQuit        key.Binding
+	search           key.Binding // s: type a new search
+	save             key.Binding // S: save the current search under a name
+
+	// The search prompt.
+	promptRun, promptSave, promptCancel key.Binding
+	promptPick, promptDefault           key.Binding
+	promptDelete                        key.Binding
 
 	move   key.Binding // help only
 	scroll key.Binding // help only
@@ -43,12 +54,21 @@ func newKeyMap() keyMap {
 		help:        key.NewBinding(key.WithKeys("?"), key.WithHelp("?", "help")),
 		quit:        key.NewBinding(key.WithKeys("q"), key.WithHelp("q", "quit")),
 		forceQuit:   key.NewBinding(key.WithKeys("ctrl+c"), key.WithHelp("ctrl+c", "quit")),
-		recheck:     key.NewBinding(key.WithKeys("c"), key.WithHelp("c", "recheck")),
-		rules:       key.NewBinding(key.WithKeys("r"), key.WithHelp("r", "rules")),
-		health:      key.NewBinding(key.WithKeys("h"), key.WithHelp("h", "health")),
-		scroll:      key.NewBinding(key.WithKeys("up", "down"), key.WithHelp("↑/↓", "scroll")),
-		move:        key.NewBinding(key.WithKeys("up", "down"), key.WithHelp("↑/↓", "move")),
-		filter:      key.NewBinding(key.WithKeys("/"), key.WithHelp("/", "filter")),
+		search:      key.NewBinding(key.WithKeys("s"), key.WithHelp("s", "search")),
+		save:        key.NewBinding(key.WithKeys("S"), key.WithHelp("S", "save search")),
+
+		promptRun:     key.NewBinding(key.WithKeys("enter"), key.WithHelp("enter", "run")),
+		promptSave:    key.NewBinding(key.WithKeys("enter"), key.WithHelp("enter", "save")),
+		promptCancel:  key.NewBinding(key.WithKeys("esc"), key.WithHelp("esc", "cancel")),
+		promptPick:    key.NewBinding(key.WithKeys("up", "down"), key.WithHelp("↑/↓", "pick")),
+		promptDefault: key.NewBinding(key.WithKeys("ctrl+d"), key.WithHelp("ctrl+d", "default")),
+		promptDelete:  key.NewBinding(key.WithKeys("ctrl+x"), key.WithHelp("ctrl+x", "delete")),
+		recheck:       key.NewBinding(key.WithKeys("c"), key.WithHelp("c", "recheck")),
+		rules:         key.NewBinding(key.WithKeys("r"), key.WithHelp("r", "rules")),
+		health:        key.NewBinding(key.WithKeys("h"), key.WithHelp("h", "health")),
+		scroll:        key.NewBinding(key.WithKeys("up", "down"), key.WithHelp("↑/↓", "scroll")),
+		move:          key.NewBinding(key.WithKeys("up", "down"), key.WithHelp("↑/↓", "move")),
+		filter:        key.NewBinding(key.WithKeys("/"), key.WithHelp("/", "filter")),
 	}
 }
 
@@ -65,14 +85,18 @@ func (h helpSet) FullHelp() [][]key.Binding { return h.full }
 type helpCtx int
 
 const (
-	helpMine       helpCtx = iota // a list whose enter opens details
-	helpReview                    // a list whose enter opens the link
-	helpFindFailed                // the Find list while some issues failed to load
-	helpIdle                      // a tab with no list (loading, error, nothing to search)
-	helpPR                        // PR detail
-	helpIssue                     // issue detail
-	helpRules                     // rules view
-	helpHealth                    // health view
+	helpMine         helpCtx = iota // a list whose enter opens details
+	helpReview                      // a list whose enter opens the link
+	helpFind                        // the Find list
+	helpFindFailed                  // the Find list while some issues failed to load
+	helpIdle                        // a tab with no list (loading, error, nothing to search)
+	helpPR                          // PR detail
+	helpIssue                       // issue detail
+	helpRules                       // rules view
+	helpHealth                      // health view
+	helpFindIdle                    // the Find tab with no search yet
+	helpPromptSearch                // the search prompt
+	helpPromptName                  // the name prompt
 )
 
 // helpFor returns only the bindings that do something on the given screen.
@@ -82,6 +106,21 @@ func (k keyMap) helpFor(c helpCtx) helpSet {
 		return helpSet{
 			short: []key.Binding{k.tabs, k.refresh, k.help, k.quit},
 			full:  [][]key.Binding{{k.tabs, k.next, k.prev}, {k.refresh, k.help, k.quit}},
+		}
+	case helpFindIdle:
+		return helpSet{
+			short: []key.Binding{k.search, k.tabs, k.help, k.quit},
+			full:  [][]key.Binding{{k.search}, {k.tabs, k.next, k.prev}, {k.help, k.quit}},
+		}
+	case helpPromptSearch:
+		return helpSet{
+			short: []key.Binding{k.promptRun, k.promptCancel, k.promptPick, k.promptDefault, k.promptDelete},
+			full:  [][]key.Binding{{k.promptRun, k.promptCancel}, {k.promptPick, k.promptDefault, k.promptDelete}},
+		}
+	case helpPromptName:
+		return helpSet{
+			short: []key.Binding{k.promptSave, k.promptCancel},
+			full:  [][]key.Binding{{k.promptSave, k.promptCancel}},
 		}
 	case helpPR:
 		return helpSet{
@@ -139,9 +178,38 @@ func (k keyMap) helpFor(c helpCtx) helpSet {
 			{k.refresh, k.help, k.quit},
 		},
 	}
+	if c == helpFind || c == helpFindFailed {
+		// The Find list also carries s and S (see model.helpSet), so the keys that
+		// matter most come first and a narrow window cuts the tail.
+		h.short = []key.Binding{enter, k.open, k.filter, k.refresh, k.help, k.quit, k.copy, k.rules, k.health}
+	}
 	if c == helpFindFailed {
-		h.short = []key.Binding{enter, k.open, k.copy, k.rules, k.health, k.filter, k.refresh, k.retryFailed, k.help, k.quit}
+		h.short = []key.Binding{enter, k.open, k.filter, k.refresh, k.retryFailed, k.help, k.quit, k.copy, k.rules, k.health}
 		h.full[4] = []key.Binding{k.refresh, k.retryFailed, k.help, k.quit}
 	}
+	return h
+}
+
+// with returns h with extra listed first in the short help and as a column of
+// their own, before the last one, in the full help.
+func (h helpSet) with(extra ...key.Binding) helpSet {
+	if len(extra) == 0 {
+		return h
+	}
+	h.short = slices.Insert(slices.Clone(h.short), 0, extra...)
+	full := slices.Clone(h.full)
+	h.full = slices.Insert(full, max(len(full)-1, 0), extra)
+	return h
+}
+
+// without returns h minus the bindings with the given help keys.
+func (h helpSet) without(keys ...string) helpSet {
+	drop := func(b key.Binding) bool { return slices.Contains(keys, b.Help().Key) }
+	h.short = slices.DeleteFunc(slices.Clone(h.short), drop)
+	full := make([][]key.Binding, 0, len(h.full))
+	for _, col := range h.full {
+		full = append(full, slices.DeleteFunc(slices.Clone(col), drop))
+	}
+	h.full = full
 	return h
 }

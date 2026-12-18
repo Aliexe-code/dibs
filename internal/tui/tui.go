@@ -23,6 +23,7 @@ import (
 	tea "charm.land/bubbletea/v2"
 
 	"github.com/Aliexe-code/dibs/internal/check"
+	"github.com/Aliexe-code/dibs/internal/config"
 	"github.com/Aliexe-code/dibs/internal/find"
 	"github.com/Aliexe-code/dibs/internal/github"
 	"github.com/Aliexe-code/dibs/internal/health"
@@ -35,24 +36,42 @@ import (
 // feature in the UI.
 type Sources struct {
 	Mine func(ctx context.Context) (mine.Report, error) // own PRs + review requests
-	// Find runs the search fixed by the CLI flags. It may call progress (from
-	// any goroutine, but never concurrently with itself) to report how far the
-	// scan has got; the UI never makes it wait.
-	Find func(ctx context.Context, progress func(find.Progress)) (find.Result, error)
-	// RetryFind re-checks only the issues in prev.Failed and returns prev with
+	// Find runs q. It may call progress (from any goroutine, but never
+	// concurrently with itself) to report how far the scan has got; the UI
+	// never makes it wait.
+	Find func(ctx context.Context, q find.Query, progress func(find.Progress)) (find.Result, error)
+	// RetryFind re-checks only prev.Failed of a run of q and returns prev with
 	// them merged in. Nil means the F key does nothing.
-	RetryFind func(ctx context.Context, prev find.Result) (find.Result, error)
-	Check     func(ctx context.Context, ref github.IssueRef) (check.Report, error)
-	Rules     func(ctx context.Context, repo string) (rules.Report, error)
-	Health    func(ctx context.Context, repo string) (health.Report, error)
-	OpenURL   func(url string) error // opens the browser
-	Now       func() time.Time
+	RetryFind func(ctx context.Context, q find.Query, prev find.Result) (find.Result, error)
+	// Check checks one issue. staleAfter is the current search's --stale-days;
+	// 0 means the CLI default.
+	Check  func(ctx context.Context, ref github.IssueRef, staleAfter time.Duration) (check.Report, error)
+	Rules  func(ctx context.Context, repo string) (rules.Report, error)
+	Health func(ctx context.Context, repo string) (health.Report, error)
+	// ParseQuery parses a search line (what you would type after "dibs find").
+	// Nil disables searching from the TUI: no prompt, and the Find tab never
+	// has a search.
+	ParseQuery func(line string) (find.Query, error)
+	// Searches loads and saves saved and recent searches. Nil means nothing is
+	// remembered and S is not available; the prompt still works.
+	Searches SearchStore
+	OpenURL  func(url string) error // opens the browser
+	Now      func() time.Time
+}
+
+// SearchStore is where saved and recent searches live (config.Store in the CLI).
+type SearchStore interface {
+	Load() (config.Config, error)
+	Save(config.Config) error
 }
 
 // Options configures what the UI shows.
 type Options struct {
-	FindQuery string // human description of the Find query ("org:etcd-io · good first issue")
-	User      string // shown in the header; the report's user is used when empty
+	User string // shown in the header; the report's user is used when empty
+	// QueryLine is the search the Find tab starts with, as typed after "dibs
+	// find". Empty means: the default saved search, else the most recent one,
+	// else the Find tab opens the search prompt.
+	QueryLine string
 }
 
 // Minimum terminal size the layout needs.
@@ -152,6 +171,17 @@ type model struct {
 	findProg find.Progress        // latest progress of the Find load in flight
 	findCh   <-chan find.Progress // where that load's progress arrives; closed when it ends
 
+	query     find.Query // the current search; valid when queryLine != ""
+	queryLine string     // the current search as typed; empty means no search yet
+	startLine string     // a startup line that did not parse, offered back in the prompt
+	startErr  string     // why startLine did not parse
+
+	cfg       config.Config
+	cfgErr    error // the config could not be read: it is never saved over
+	saving    bool  // a save is in flight
+	saveDirty bool  // the config changed while a save was in flight
+	prompt    *prompt
+
 	screenSeq   int // newest load of any stacked view
 	nextID      int
 	rulesCache  map[string]rules.Report
@@ -186,7 +216,37 @@ func newModel(ctx context.Context, src Sources, opts Options) *model {
 	m.findList = newList(&m.th, src.Now)
 	m.reviewList = newList(&m.th, src.Now)
 	m.applyTheme(true)
+	m.startup()
 	return m
+}
+
+// startup reads the config and picks the first search: opts.QueryLine, else the
+// default saved search, else the most recent one. It reads the config file
+// here, in construction, because it is one small synchronous read that happens
+// before the program starts; Update never does I/O.
+func (m *model) startup() {
+	if m.src.Searches != nil {
+		cfg, err := m.src.Searches.Load()
+		if err != nil {
+			m.cfgErr = err
+			m.setStatus(err.Error(), true)
+		} else {
+			m.cfg = cfg
+		}
+	}
+	line := strings.TrimSpace(m.opts.QueryLine)
+	if line == "" {
+		line, _ = m.cfg.Startup()
+	}
+	if line == "" || m.src.ParseQuery == nil {
+		return
+	}
+	q, err := m.src.ParseQuery(line)
+	if err != nil {
+		m.startLine, m.startErr = line, err.Error()
+		return
+	}
+	m.query, m.queryLine = q, line
 }
 
 func newList(th *theme, now func() time.Time) list.Model {
@@ -225,6 +285,9 @@ func runProgram(parent context.Context, m *model, opts ...tea.ProgramOption) err
 // pushes it into the widgets.
 func (m *model) applyTheme(dark bool) {
 	m.th = newTheme(dark)
+	if m.prompt != nil {
+		m.prompt.restyle(m.th)
+	}
 	m.help.Styles = m.th.helpStyles()
 	m.spin.Style = m.th.accent
 	for _, l := range []*list.Model{&m.mineList, &m.findList, &m.reviewList} {
@@ -272,12 +335,15 @@ func (m *model) loadMine() tea.Cmd {
 	}, wasBusy)
 }
 
-// loadFind starts a load of the Find tab.
+// loadFind starts a load of the Find tab for the current search.
 func (m *model) loadFind() tea.Cmd {
-	if m.src.Find == nil {
+	if m.src.Find == nil || m.queryLine == "" {
 		return nil
 	}
-	return m.startFind(m.src.Find, false)
+	fetch, q := m.src.Find, m.query
+	return m.startFind(func(ctx context.Context, progress func(find.Progress)) (find.Result, error) {
+		return fetch(ctx, q, progress)
+	}, false)
 }
 
 // retryFailed re-checks the failed issues of the Find tab, if there are any.
@@ -285,9 +351,9 @@ func (m *model) retryFailed() tea.Cmd {
 	if m.src.RetryFind == nil || m.tab != tabFind || m.top() != nil || m.findLoad.loading || len(m.findRes.Failed) == 0 {
 		return nil
 	}
-	retry, prev := m.src.RetryFind, m.findRes
+	retry, q, prev := m.src.RetryFind, m.query, m.findRes
 	return m.startFind(func(ctx context.Context, _ func(find.Progress)) (find.Result, error) {
-		return retry(ctx, prev)
+		return retry(ctx, q, prev)
 	}, true)
 }
 
@@ -348,12 +414,67 @@ func (m *model) onFindProgress(msg findProgressMsg) tea.Cmd {
 	return waitProgress(msg.seq, m.findCh)
 }
 
-// ensureFind loads the Find tab the first time it is shown.
+// ensureFind shows the Find tab: the first time with a search it runs it, and
+// with no search it opens the search prompt.
 func (m *model) ensureFind() tea.Cmd {
-	if m.src.Find == nil || m.findLoad.loading || m.findLoad.loaded || m.findLoad.err != nil {
+	if m.src.Find == nil {
 		return nil
 	}
-	return m.loadFind()
+	if m.queryLine == "" {
+		m.openSearchPrompt()
+		return nil
+	}
+	if m.findLoad.loading || m.findLoad.loaded || m.findLoad.err != nil {
+		return nil
+	}
+	return m.runSearch(m.queryLine, m.query)
+}
+
+// runSearch makes line (already parsed into q) the current search: it drops the
+// old results, starts the load and remembers the line as a recent search.
+func (m *model) runSearch(line string, q find.Query) tea.Cmd {
+	m.query, m.queryLine = q, line
+	m.startLine, m.startErr = "", ""
+	m.findRes = find.Result{}
+	m.findLoad = loadState{}
+	m.findList.ResetFilter()
+	clear := route(tabFind, setItems(&m.findList, &m.th, m.src.Now, nil))
+	load := m.loadFind()
+	m.cfg.AddRecent(line)
+	return tea.Batch(clear, load, m.saveConfig())
+}
+
+// savedMsg is the result of one save of the config.
+type savedMsg struct{ err error }
+
+// saveConfig saves the config in the background. Only one save runs at a time,
+// so writes cannot be reordered: a change made while one is in flight marks the
+// config dirty and is saved, newest state first, when that save returns. Nothing
+// is saved when there is no store or the file could not be read, so a hand-edited
+// file with a typo is never overwritten.
+func (m *model) saveConfig() tea.Cmd {
+	if m.src.Searches == nil || m.cfgErr != nil {
+		return nil
+	}
+	if m.saving {
+		m.saveDirty = true
+		return nil
+	}
+	m.saving = true
+	store, snapshot := m.src.Searches, m.cfg
+	return func() tea.Msg { return savedMsg{err: store.Save(snapshot)} }
+}
+
+func (m *model) onSaved(msg savedMsg) tea.Cmd {
+	m.saving = false
+	if msg.err != nil {
+		m.setStatus("could not save searches: "+msg.err.Error(), true)
+	}
+	if m.saveDirty {
+		m.saveDirty = false
+		return m.saveConfig()
+	}
+	return nil
 }
 
 // Update handles one message.
@@ -376,6 +497,12 @@ func (m *model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		cmd = m.onFindProgress(msg)
 	case screenLoaded:
 		m.onScreenLoaded(msg)
+	case savedMsg:
+		cmd = m.onSaved(msg)
+	case tea.PasteMsg:
+		if m.prompt != nil {
+			m.prompt.input, cmd = m.prompt.input.Update(msg)
+		}
 	case openedMsg:
 		if msg.err != nil {
 			m.setStatus(fmt.Sprintf("could not open %s: %v", msg.url, msg.err), true)
@@ -470,6 +597,9 @@ func (m *model) onKey(msg tea.KeyPressMsg) tea.Cmd {
 		}
 		return nil
 	}
+	if m.prompt != nil {
+		return m.promptKey(msg)
+	}
 	l := m.activeList()
 	if l != nil && len(m.stack) == 0 && l.SettingFilter() {
 		var cmd tea.Cmd // typing a filter: every other key is text
@@ -504,6 +634,12 @@ func (m *model) onKey(msg tea.KeyPressMsg) tea.Cmd {
 		return m.refresh()
 	case key.Matches(msg, k.retryFailed):
 		return m.retryFailed()
+	case key.Matches(msg, k.search) && top == nil && m.tab == tabFind:
+		m.openSearchPrompt()
+		return nil
+	case key.Matches(msg, k.save) && top == nil && m.tab == tabFind:
+		m.openNamePrompt()
+		return nil
 	case key.Matches(msg, k.open):
 		return m.openSelected()
 	case key.Matches(msg, k.copy):
@@ -559,7 +695,7 @@ func (m *model) refresh() tea.Cmd {
 		}
 	}
 	switch {
-	case m.tab == tabFind && m.src.Find != nil:
+	case m.tab == tabFind && m.src.Find != nil && m.queryLine != "":
 		return m.loadFind()
 	case m.tab == tabFind:
 		m.setStatus("nothing to refresh here", false)
@@ -605,6 +741,7 @@ type tabState int
 
 const (
 	stateUnavailable tabState = iota // the source is nil
+	stateNoQuery                     // the Find tab has no search yet
 	stateLoading
 	stateError
 	stateEmpty
@@ -617,8 +754,10 @@ func (m *model) stateOf(t tab) tabState {
 		src, ld = m.src.Find != nil, m.findLoad
 	}
 	switch {
-	case !src:
+	case !src || (t == tabFind && m.src.ParseQuery == nil && m.queryLine == ""):
 		return stateUnavailable
+	case t == tabFind && m.queryLine == "":
+		return stateNoQuery
 	case ld.err != nil:
 		return stateError
 	case !ld.loaded:
@@ -709,6 +848,9 @@ func (m *model) layout() {
 		return
 	}
 	m.help.SetWidth(m.width)
+	if m.prompt != nil {
+		m.prompt.setWidth(m.width)
+	}
 	m.bodyH = max(m.height-headerHeight-strings.Count(m.footer(), "\n")-1, 1)
 	for _, l := range []*list.Model{&m.mineList, &m.findList, &m.reviewList} {
 		l.SetSize(m.width, m.bodyH)

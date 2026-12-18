@@ -9,6 +9,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/Aliexe-code/dibs/internal/config"
 	"github.com/Aliexe-code/dibs/internal/mine"
 )
 
@@ -54,7 +55,7 @@ func TestGoldenScreens(t *testing.T) {
 		{"too-small", nil, 50, 10},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			h := newTestModel(t, (&fakes{}).sources(), Options{User: "alice", FindQuery: "org:etcd-io · good first issue"})
+			h := newTestModel(t, (&fakes{}).sources(), Options{User: "alice"})
 			h.resize(tc.w, tc.h)
 			h.press(tc.keys...)
 			golden(t, tc.name, h.view()+"\n")
@@ -100,6 +101,35 @@ func TestGoldenFindAndDrillDown(t *testing.T) {
 			h := newTestModel(t, (&fakes{}).all(), findOpts)
 			h.resize(tc.w, tc.h)
 			h.press(tc.keys...)
+			golden(t, tc.name, h.view()+"\n")
+		})
+	}
+}
+
+func TestGoldenSearchPrompt(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		cfg  config.Config
+		opts Options
+		keys []string
+		w, h int
+	}{
+		{"find-prompt", savedConfig(), Options{}, []string{"2", "s", "down", "down"}, 100, 30},
+		{"find-prompt-narrow", savedConfig(), Options{}, []string{"2", "s", "down"}, 60, 15},
+		{"find-prompt-error", config.Config{}, Options{}, []string{"2", "--nope", "enter"}, 100, 30},
+		{"find-prompt-empty", config.Config{}, Options{}, []string{"2"}, 100, 30},
+		{"find-save-name", savedConfig(), Options{QueryLine: `org:etcd-io --label "help wanted"`}, []string{"2", "S", "m", "i", "n", "e"}, 100, 30},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			h, _, _ := searchHarness(t, tc.cfg, tc.opts)
+			h.resize(tc.w, tc.h)
+			for _, k := range tc.keys {
+				if k == "--nope" {
+					h.typeText("org:x --nope")
+					continue
+				}
+				h.press(k)
+			}
 			golden(t, tc.name, h.view()+"\n")
 		})
 	}

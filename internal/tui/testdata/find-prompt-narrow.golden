@@ -1,0 +1,15 @@
+ dibs · alice · gfi
+ 1 My PRs · 2 Find · 3 Review requests
+  search  org:etcd-io --label "good first issue"            
+
+
+  Saved
+  > gfi   org:etcd-io --label "good first issue"  default
+    prom  prometheus/prometheus --label bug
+  Recent
+    org:etcd-io --label "good first issue"
+    org:kubernetes --label "help wanted"
+
+
+ scanned 42 issues · kept 3 · dropped: HAS-OPEN-PR 20, CLA…
+enter run • esc cancel • ↑/↓ pick • ctrl+d default …

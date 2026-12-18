@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"strings"
 
+	"charm.land/bubbles/v2/key"
 	tea "charm.land/bubbletea/v2"
 	"charm.land/lipgloss/v2"
 	"github.com/charmbracelet/x/ansi"
@@ -42,6 +43,16 @@ func (m *model) header() string {
 	if user != "" {
 		s += " · " + user
 	}
+	if m.tab == tabFind && m.queryLine != "" && m.top() == nil {
+		if name := m.savedNameOf(m.queryLine); name != "" {
+			s += " · " + name
+		} else {
+			s += " · " + m.queryLine
+		}
+	}
+	if m.width > 2 {
+		s = ansi.Truncate(s, m.width-2, "…")
+	}
 	return " " + m.th.title.Render(s)
 }
 
@@ -64,6 +75,9 @@ func (m *model) footer() string {
 }
 
 func (m *model) helpSet() helpSet {
+	if m.prompt != nil {
+		return m.promptHelp()
+	}
 	if top := m.top(); top != nil {
 		switch top.kind {
 		case screenPR:
@@ -76,14 +90,50 @@ func (m *model) helpSet() helpSet {
 		return m.keys.helpFor(helpHealth)
 	}
 	switch {
+	case m.stateOf(m.tab) == stateNoQuery:
+		return m.keys.helpFor(helpFindIdle)
 	case !m.showingList():
-		return m.keys.helpFor(helpIdle)
+		return m.keys.helpFor(helpIdle).with(m.searchKeys()...)
 	case m.tab == tabReview:
 		return m.keys.helpFor(helpReview)
 	case m.tab == tabFind && m.canRetry():
-		return m.keys.helpFor(helpFindFailed)
+		return m.keys.helpFor(helpFindFailed).with(m.searchKeys()...)
+	case m.tab == tabFind:
+		return m.keys.helpFor(helpFind).with(m.searchKeys()...)
 	}
 	return m.keys.helpFor(helpMine)
+}
+
+// searchKeys are the keys that search from the Find tab: s when searching is
+// possible, and S when there is a search to save and somewhere to save it.
+func (m *model) searchKeys() []key.Binding {
+	if m.tab != tabFind || m.src.ParseQuery == nil || m.src.Find == nil {
+		return nil
+	}
+	keys := []key.Binding{m.keys.search}
+	if m.queryLine != "" && m.src.Searches != nil && m.cfgErr == nil {
+		keys = append(keys, m.keys.save)
+	}
+	return keys
+}
+
+// promptHelp is the help while a prompt is open: only the keys that would do
+// something now.
+func (m *model) promptHelp() helpSet {
+	if m.prompt.kind == promptName {
+		return m.keys.helpFor(helpPromptName)
+	}
+	h := m.keys.helpFor(helpPromptSearch)
+	e, picked := m.picked()
+	if len(m.entries()) == 0 {
+		h = h.without("↑/↓")
+	}
+	if !picked {
+		h = h.without("ctrl+d", "ctrl+x")
+	} else if !e.saved {
+		h = h.without("ctrl+d")
+	}
+	return h
 }
 
 // statusLine is one line: a transient message, else "Refreshing…", else the
@@ -157,6 +207,9 @@ func (m *model) scrollHint(s *screen) string {
 }
 
 func (m *model) body() string {
+	if m.prompt != nil {
+		return m.promptBody()
+	}
 	if top := m.top(); top != nil {
 		return top.vp.View()
 	}
@@ -167,6 +220,8 @@ func (m *model) body() string {
 				"  "+m.th.accent.Render(`dibs tui org:etcd-io --label "good first issue"`))
 		}
 		return m.message("My PRs and review requests are not available.")
+	case stateNoQuery:
+		return m.message("No search yet. Press s to search, for example:", "", "  "+m.th.accent.Render(exampleQuery))
 	case stateError:
 		err := m.load.err
 		if m.tab == tabFind {
@@ -187,8 +242,8 @@ func (m *model) loadingText() string {
 		if m.findProg.Total > 0 {
 			return fmt.Sprintf("Checking %d/%d…", m.findProg.Checked, m.findProg.Total)
 		}
-		if m.opts.FindQuery != "" {
-			return "Searching " + m.opts.FindQuery + "…"
+		if m.queryLine != "" {
+			return "Searching " + m.queryLine + "…"
 		}
 		return "Searching…"
 	case tabReview:
@@ -200,8 +255,8 @@ func (m *model) loadingText() string {
 func (m *model) emptyText() string {
 	switch m.tab {
 	case tabFind:
-		if m.opts.FindQuery != "" {
-			return "No free issues found for " + m.opts.FindQuery + "."
+		if m.queryLine != "" {
+			return "No free issues found for " + m.queryLine + "."
 		}
 		return "No free issues found."
 	case tabReview:

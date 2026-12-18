@@ -122,12 +122,12 @@ func (m *model) loadScreen(s *screen) tea.Cmd {
 	var fetch func() (any, error)
 	switch s.kind {
 	case screenIssue:
-		f, ref := m.src.Check, github.IssueRef{Repo: s.issue.Repo, Number: s.issue.Number}
+		f, ref, stale := m.src.Check, github.IssueRef{Repo: s.issue.Repo, Number: s.issue.Number}, m.query.StaleAfter
 		if f == nil {
 			m.setStatus("recheck is not available", true)
 			return nil
 		}
-		fetch = func() (any, error) { return f(ctx, ref) }
+		fetch = func() (any, error) { return f(ctx, ref, stale) }
 	case screenRules:
 		f := m.src.Rules
 		if f == nil {

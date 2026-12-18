@@ -12,18 +12,34 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"os"
+	"path/filepath"
+	"reflect"
 	"strings"
 	"sync"
 	"testing"
 	"time"
 
 	"github.com/Aliexe-code/dibs/internal/check"
+	"github.com/Aliexe-code/dibs/internal/config"
 	"github.com/Aliexe-code/dibs/internal/find"
 	"github.com/Aliexe-code/dibs/internal/github"
 	"github.com/Aliexe-code/dibs/internal/tui"
 )
 
+// tempConfig points the config path at a file in a fresh temp dir, so no test
+// reads or writes the real one, and returns the store for that path.
+func tempConfig(t *testing.T) config.Store {
+	t.Helper()
+	old := configPath
+	path := filepath.Join(t.TempDir(), "dibs", "config.json")
+	configPath = func() (string, error) { return path, nil }
+	t.Cleanup(func() { configPath = old })
+	return config.Store{Path: path}
+}
+
 func TestTUIRefusesNonTerminal(t *testing.T) {
+	tempConfig(t)
 	var out, errOut bytes.Buffer
 	err := run(context.Background(), []string{"tui"}, &out, &errOut)
 	if !errors.Is(err, errReported) {
@@ -40,6 +56,7 @@ func TestTUIRefusesNonTerminal(t *testing.T) {
 // captureTUI replaces the terminal check and the program, and records what runTUI passes on.
 func captureTUI(t *testing.T) (*tui.Sources, *tui.Options) {
 	t.Helper()
+	tempConfig(t)
 	old, oldRun := tuiIsInteractive, tuiRun
 	t.Cleanup(func() { tuiIsInteractive, tuiRun = old, oldRun })
 	tuiIsInteractive = func(io.Writer) bool { return true }
@@ -53,37 +70,39 @@ func captureTUI(t *testing.T) (*tui.Sources, *tui.Options) {
 	return &src, &opts
 }
 
-func TestTUIWithoutScopesWiresEverythingButFind(t *testing.T) {
+func TestTUIWithoutScopesWiresEverything(t *testing.T) {
 	src, opts := captureTUI(t)
 	var out, errOut bytes.Buffer
 	if err := run(context.Background(), []string{"tui", "--user", "alice"}, &out, &errOut); err != nil {
 		t.Fatal(err)
 	}
-	if opts.User != "alice" || opts.FindQuery != "" {
+	if opts.User != "alice" || opts.QueryLine != "" {
 		t.Errorf("opts = %+v", *opts)
 	}
-	if src.Mine == nil || src.Check == nil || src.Rules == nil || src.Health == nil || src.OpenURL == nil || src.Now == nil {
-		t.Errorf("Mine, Check, Rules, Health, OpenURL and Now must be wired: %+v", *src)
-	}
-	if src.Find != nil || src.RetryFind != nil {
-		t.Error("Find and RetryFind must stay nil without a scope, so the tab explains how to start")
+	if src.Mine == nil || src.Find == nil || src.RetryFind == nil || src.Check == nil || src.Rules == nil || src.Health == nil ||
+		src.ParseQuery == nil || src.Searches == nil || src.OpenURL == nil || src.Now == nil {
+		t.Errorf("every source must be wired: %+v", *src)
 	}
 }
 
 func TestTUIScopesAndFindFlags(t *testing.T) {
-	src, opts := captureTUI(t)
+	_, opts := captureTUI(t)
 	var out, errOut bytes.Buffer
 	// Flags and scopes may be interspersed, as with dibs find.
 	args := []string{"tui", "org:etcd-io", "--label", "good first issue", "--label", "help wanted", "prometheus/prometheus", "--days", "14", "--free-only", "--text", "lease"}
 	if err := run(context.Background(), args, &out, &errOut); err != nil {
 		t.Fatal(err)
 	}
-	want := "org:etcd-io, prometheus/prometheus · good first issue, help wanted · lease · updated in the last 14d · free only"
-	if opts.FindQuery != want {
-		t.Errorf("FindQuery = %q, want %q", opts.FindQuery, want)
+	q, err := parseQueryLine(opts.QueryLine, 20)
+	if err != nil {
+		t.Fatalf("QueryLine %q does not parse: %v", opts.QueryLine, err)
 	}
-	if src.Find == nil || src.RetryFind == nil {
-		t.Error("Find and RetryFind must be wired when there are scopes")
+	if want := []string{"org:etcd-io", "prometheus/prometheus"}; !reflect.DeepEqual(q.Scopes, want) || q.Days != 14 || q.Text != "lease" || len(q.Labels) != 2 || len(q.Want) != 1 {
+		t.Errorf("QueryLine %q parsed to %+v", opts.QueryLine, q)
+	}
+	want := `org:etcd-io prometheus/prometheus --label "good first issue" --label "help wanted" --text lease --days 14 --free-only`
+	if opts.QueryLine != want {
+		t.Errorf("QueryLine = %q, want %q", opts.QueryLine, want)
 	}
 
 	for _, args := range [][]string{{"tui", "--nope"}, {"tui", "--stale-days", "0", "o/r"}, {"tui", "--limit", "0", "o/r"}} {
@@ -94,19 +113,89 @@ func TestTUIScopesAndFindFlags(t *testing.T) {
 	if err := run(context.Background(), []string{"tui", "-h"}, &out, &errOut); !errors.Is(err, flag.ErrHelp) {
 		t.Errorf("-h: err = %v, want flag.ErrHelp", err)
 	}
-	for _, want := range []string{"Usage: dibs tui", "-label", "-user", `dibs tui org:etcd-io --label "good first issue"`} {
+	for _, want := range []string{"Usage: dibs tui", "-label", "-user", "-search", `dibs tui org:etcd-io --label "good first issue"`, "config.json", "ctrl+d"} {
 		if !strings.Contains(errOut.String(), want) {
 			t.Errorf("-h output lacks %q:\n%s", want, errOut.String())
 		}
 	}
 }
 
-func TestDescribeQuery(t *testing.T) {
-	if got := describeQuery(find.Query{Scopes: []string{"org:etcd-io"}, Labels: []string{"good first issue"}}); got != "org:etcd-io · good first issue" {
-		t.Errorf("describeQuery = %q", got)
+func TestTUISearchRunsASavedSearch(t *testing.T) {
+	_, opts := captureTUI(t)
+	store := tempConfig(t)
+	cfg := config.Config{Searches: []config.Search{{Name: "gfi", Query: `org:etcd-io --label "good first issue"`}, {Name: "prom", Query: "prometheus/prometheus"}}}
+	if err := store.Save(cfg); err != nil {
+		t.Fatal(err)
 	}
-	if got := describeQuery(find.Query{}); got != "" {
-		t.Errorf("describeQuery(empty) = %q", got)
+	var out, errOut bytes.Buffer
+	if err := run(context.Background(), []string{"tui", "--search", "prom"}, &out, &errOut); err != nil {
+		t.Fatal(err)
+	}
+	if opts.QueryLine != "prometheus/prometheus" {
+		t.Errorf("QueryLine = %q", opts.QueryLine)
+	}
+}
+
+func TestTUISearchErrors(t *testing.T) {
+	captureTUI(t)
+	store := tempConfig(t)
+	var out, errOut bytes.Buffer
+	err := run(context.Background(), []string{"tui", "--search", "x"}, &out, &errOut)
+	if err == nil || err.Error() != `no saved search "x" (no saved searches yet)` {
+		t.Errorf("empty config: err = %v", err)
+	}
+	if err := store.Save(config.Config{Searches: []config.Search{{Name: "a", Query: "o/r"}, {Name: "b", Query: "o/s"}}}); err != nil {
+		t.Fatal(err)
+	}
+	err = run(context.Background(), []string{"tui", "--search", "x"}, &out, &errOut)
+	if err == nil || err.Error() != `no saved search "x" (saved: a, b)` {
+		t.Errorf("unknown name: err = %v", err)
+	}
+	if err := os.WriteFile(store.Path, []byte("{oops"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	err = run(context.Background(), []string{"tui", "--search", "a"}, &out, &errOut)
+	if err == nil || !strings.Contains(err.Error(), store.Path) {
+		t.Errorf("corrupt file: err = %v, want it to name %s", err, store.Path)
+	}
+	errOut.Reset()
+	err = run(context.Background(), []string{"tui", "--search", "a", "o/r"}, &out, &errOut)
+	if !errors.Is(err, errUsage) || !strings.Contains(errOut.String(), "give scopes or --search, not both") {
+		t.Errorf("--search with scopes: err = %v, stderr = %q", err, errOut.String())
+	}
+}
+
+func TestTUIWithoutConfigDirectoryHasNoStore(t *testing.T) {
+	src, _ := captureTUI(t)
+	configPath = func() (string, error) { return "", errors.New("no home") }
+	var out, errOut bytes.Buffer
+	if err := run(context.Background(), []string{"tui"}, &out, &errOut); err != nil {
+		t.Fatal(err)
+	}
+	if src.Searches != nil {
+		t.Error("Searches must be nil (an interface holding nil would crash) when there is no config directory")
+	}
+	err := run(context.Background(), []string{"tui", "--search", "a"}, &out, &errOut)
+	if err == nil || !strings.Contains(err.Error(), "no config directory") {
+		t.Errorf("--search without a store: err = %v", err)
+	}
+}
+
+func TestTUIParseQueryUsesTheLimitFlag(t *testing.T) {
+	src, _ := captureTUI(t)
+	var out, errOut bytes.Buffer
+	if err := run(context.Background(), []string{"tui", "--limit", "7", "--stale-days", "9"}, &out, &errOut); err != nil {
+		t.Fatal(err)
+	}
+	q, err := src.ParseQuery("o/r")
+	if err != nil || q.Limit != 7 {
+		t.Errorf("ParseQuery = %+v, %v; want Limit 7", q, err)
+	}
+	if q, err := src.ParseQuery("o/r --limit 3"); err != nil || q.Limit != 3 {
+		t.Errorf("ParseQuery with --limit = %+v, %v", q, err)
+	}
+	if _, err := src.ParseQuery("--nope"); err == nil {
+		t.Error("ParseQuery accepted a bad line")
 	}
 }
 
@@ -152,14 +241,15 @@ func TestTUISourcesCallThroughClientHook(t *testing.T) {
 	newClient = func() *github.Client { return client }
 	t.Cleanup(func() { newClient = old })
 
-	src := tuiSources("alice", find.Query{Scopes: []string{"o/r"}, Labels: []string{"good first issue"}, StaleAfter: 21 * 24 * time.Hour, Limit: 5})
+	src := tuiSources("alice", 5, 21*24*time.Hour, nil)
 	ctx := context.Background()
+	q := find.Query{Scopes: []string{"o/r"}, Labels: []string{"good first issue"}, StaleAfter: 21 * 24 * time.Hour, Limit: 5}
 
 	if rep, err := src.Mine(ctx); err != nil || rep.User != "alice" {
 		t.Errorf("Mine = %+v, %v", rep, err)
 	}
 	var last find.Progress
-	res, err := src.Find(ctx, func(p find.Progress) { last = p })
+	res, err := src.Find(ctx, q, func(p find.Progress) { last = p })
 	if err != nil || len(res.Candidates) != 1 || res.Candidates[0].Number != 7 {
 		t.Fatalf("Find = %+v, %v", res, err)
 	}
@@ -169,7 +259,7 @@ func TestTUISourcesCallThroughClientHook(t *testing.T) {
 	mu.Lock()
 	searchesAfterFind := len(searches)
 	mu.Unlock()
-	if again, err := src.RetryFind(ctx, res); err != nil || len(again.Candidates) != 1 {
+	if again, err := src.RetryFind(ctx, q, res); err != nil || len(again.Candidates) != 1 {
 		t.Errorf("RetryFind = %+v, %v", again, err)
 	}
 	mu.Lock()
@@ -177,7 +267,7 @@ func TestTUISourcesCallThroughClientHook(t *testing.T) {
 		t.Errorf("RetryFind searched again: %q", searches)
 	}
 	mu.Unlock()
-	if rep, err := src.Check(ctx, github.IssueRef{Repo: "o/r", Number: 5}); err != nil || rep.Number != 5 || rep.Verdict != check.Free {
+	if rep, err := src.Check(ctx, github.IssueRef{Repo: "o/r", Number: 5}, 0); err != nil || rep.Number != 5 || rep.Verdict != check.Free {
 		t.Errorf("Check = %+v, %v", rep, err)
 	}
 	if rep, err := src.Rules(ctx, "o/r"); err != nil || rep.Repo != "o/r" {
@@ -210,5 +300,47 @@ func TestMainUsageListsTUI(t *testing.T) {
 	var out bytes.Buffer
 	if err := run(context.Background(), []string{"help"}, &out, &out); err != nil || !strings.Contains(out.String(), "tui    [flags]") {
 		t.Errorf("usage lacks tui: %v\n%s", err, out.String())
+	}
+}
+
+// TestTUICheckUsesTheStaleDaysFlagUnlessTheSearchSaysOtherwise checks an issue
+// claimed 10 days ago: stale after 5 days, still claimed after 21.
+func TestTUICheckUsesTheStaleDaysFlagUnlessTheSearchSaysOtherwise(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		switch p := r.URL.Path; {
+		case p == "/repos/o/r/issues/5":
+			_ = json.NewEncoder(w).Encode(github.Issue{
+				Number: 5, Title: "an issue", State: "open", HTMLURL: "https://github.com/o/r/issues/5",
+				User: github.User{Login: "reporter", Type: "User"}, CreatedAt: time.Now().Add(-30 * 24 * time.Hour), UpdatedAt: time.Now().Add(-10 * 24 * time.Hour),
+			})
+		case p == "/repos/o/r/issues/5/comments":
+			_ = json.NewEncoder(w).Encode([]github.Comment{{User: github.User{Login: "bob", Type: "User"}, Body: "I'll take this", CreatedAt: time.Now().Add(-10 * 24 * time.Hour)}})
+		default:
+			fmt.Fprint(w, `[]`)
+		}
+	}))
+	t.Cleanup(srv.Close)
+	client := github.New("")
+	client.BaseURL = srv.URL
+	client.MaxRetries = 0
+	old := newClient
+	newClient = func() *github.Client { return client }
+	t.Cleanup(func() { newClient = old })
+
+	ref := github.IssueRef{Repo: "o/r", Number: 5}
+	day := 24 * time.Hour
+	for _, tc := range []struct {
+		flag, arg time.Duration
+		want      check.Verdict
+	}{
+		{5 * day, 0, check.StaleClaim},        // the flag applies when the search has no opinion
+		{21 * day, 0, check.Claimed},          // and a long one keeps the claim alive
+		{21 * day, 5 * day, check.StaleClaim}, // the current search wins over the flag
+	} {
+		rep, err := tuiSources("alice", 20, tc.flag, nil).Check(context.Background(), ref, tc.arg)
+		if err != nil || rep.Verdict != tc.want {
+			t.Errorf("flag %v, arg %v: verdict = %v, %v; want %v", tc.flag, tc.arg, rep.Verdict, err, tc.want)
+		}
 	}
 }

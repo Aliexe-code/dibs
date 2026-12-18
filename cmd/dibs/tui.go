@@ -17,6 +17,7 @@ import (
 	"github.com/charmbracelet/x/term"
 
 	"github.com/Aliexe-code/dibs/internal/check"
+	"github.com/Aliexe-code/dibs/internal/config"
 	"github.com/Aliexe-code/dibs/internal/find"
 	"github.com/Aliexe-code/dibs/internal/github"
 	"github.com/Aliexe-code/dibs/internal/health"
@@ -29,13 +30,23 @@ const tuiHelp = `Usage: dibs tui [flags] [scope]...
 
 An interactive terminal UI with three tabs:
   1 My PRs           your open PRs and who they are waiting on
-  2 Find             free issues for the scopes you give (same flags as "dibs find")
+  2 Find             free issues for a search (same flags as "dibs find")
   3 Review requests  PRs waiting for your review
 
-<scope> is owner/repo, org:owner, or a bare owner. Without a scope the Find tab
-only explains how to start, for example:
+<scope> is owner/repo, org:owner, or a bare owner. Scopes on the command line
+set the Find search, for example:
 
   dibs tui org:etcd-io --label "good first issue"
+
+Inside, press s on the Find tab to type a new search: exactly what you would
+type after "dibs find". Up and down pick a saved or recent search, S saves the
+current one under a name, ctrl+d makes the picked one the default and ctrl+x
+deletes it. The last 10 searches are remembered.
+
+Without scopes, Find runs --search NAME, else your default saved search, else
+the most recent search, else it asks for one. Saved searches live in a JSON
+file you can edit by hand: dibs/config.json under your user config directory
+(~/.config/dibs/config.json on Linux).
 
 From any row, "r" shows the repo's contribution rules and "h" its health. Press ?
 inside for all keys.
@@ -55,10 +66,24 @@ var tuiIsInteractive = func(stdout io.Writer) bool {
 // tuiRun starts the UI; replaceable in tests.
 var tuiRun = tui.Run
 
+// configPath is where saved and recent searches live; replaceable in tests.
+var configPath = config.DefaultPath
+
+// tuiStore is the search store at configPath, or nil when there is no config
+// directory (searches are then not remembered).
+func tuiStore() tui.SearchStore {
+	path, err := configPath()
+	if err != nil {
+		return nil
+	}
+	return config.Store{Path: path}
+}
+
 func runTUI(ctx context.Context, args []string, stdout, stderr io.Writer) error {
 	fs := flag.NewFlagSet("tui", flag.ContinueOnError)
 	fs.SetOutput(stderr)
 	user := fs.String("user", "", "GitHub login (default: the authenticated user)")
+	search := fs.String("search", "", "run a saved search (see s and S inside)")
 	buildQuery := addQueryFlags(fs)
 	limit := fs.Int("limit", 20, "max issues listed in the Find tab")
 	fs.Usage = func() { fmt.Fprint(stderr, tuiHelp); fs.PrintDefaults() }
@@ -73,47 +98,68 @@ func runTUI(ctx context.Context, args []string, stdout, stderr io.Writer) error 
 		fs.Usage()
 		return errUsage
 	}
+	if *search != "" && len(scopes) > 0 {
+		fmt.Fprintln(stderr, "give scopes or --search, not both")
+		return errUsage
+	}
+	store := tuiStore()
+	opts := tui.Options{User: *user}
+	switch {
+	case len(scopes) > 0:
+		opts.QueryLine = formatQueryLine(q)
+	case *search != "":
+		if opts.QueryLine, err = savedSearch(store, *search); err != nil {
+			return err
+		}
+	}
 	if !tuiIsInteractive(stdout) {
 		fmt.Fprintln(stderr, "dibs tui needs an interactive terminal")
 		return errReported
 	}
-	return tuiRun(ctx, tuiSources(*user, q), tui.Options{User: *user, FindQuery: describeQuery(q)})
+	return tuiRun(ctx, tuiSources(*user, *limit, q.StaleAfter, store), opts)
 }
 
-// describeQuery says what a Find query looks for, for the tab: "org:etcd-io · good first issue".
-func describeQuery(q find.Query) string {
-	var parts []string
-	if len(q.Scopes) > 0 {
-		parts = append(parts, strings.Join(q.Scopes, ", "))
+// savedSearch is the query line of the saved search called name.
+func savedSearch(store tui.SearchStore, name string) (string, error) {
+	if store == nil {
+		return "", fmt.Errorf("no saved search %q: there is no config directory", name)
 	}
-	if len(q.Labels) > 0 {
-		parts = append(parts, strings.Join(q.Labels, ", "))
+	cfg, err := store.Load()
+	if err != nil {
+		return "", err
 	}
-	if q.Text != "" {
-		parts = append(parts, q.Text)
+	if s, ok := cfg.Lookup(name); ok {
+		return s.Query, nil
 	}
-	if q.Days > 0 {
-		parts = append(parts, fmt.Sprintf("updated in the last %dd", q.Days))
+	if names := cfg.Names(); len(names) > 0 {
+		return "", fmt.Errorf("no saved search %q (saved: %s)", name, strings.Join(names, ", "))
 	}
-	if len(q.Want) == 1 && q.Want[0] == check.Free {
-		parts = append(parts, "free only")
-	}
-	return strings.Join(parts, " · ")
+	return "", fmt.Errorf("no saved search %q (no saved searches yet)", name)
 }
 
 // healthWindowDays is the look-back window of the health view, the same default as "dibs health".
 const healthWindowDays = 90
 
-// tuiSources wires the UI to the real modules. Find is nil without scopes, so the
-// Find tab explains how to start instead.
-func tuiSources(user string, q find.Query) tui.Sources {
+// tuiSources wires the UI to the real modules. limit is the default of --limit
+// in a search typed inside; staleAfter is the --stale-days an issue check uses
+// when the current search does not say.
+func tuiSources(user string, limit int, staleAfter time.Duration, store tui.SearchStore) tui.Sources {
 	client := newClient()
-	src := tui.Sources{
+	return tui.Sources{
 		Mine: func(ctx context.Context) (mine.Report, error) {
 			return mine.Run(ctx, client, mine.Options{User: user}, time.Now())
 		},
-		Check: func(ctx context.Context, ref github.IssueRef) (check.Report, error) {
-			return check.Run(ctx, client, ref, time.Now(), q.StaleAfter)
+		Find: func(ctx context.Context, q find.Query, progress func(find.Progress)) (find.Result, error) {
+			return find.Run(ctx, client, q, time.Now(), find.Options{Progress: progress, Retries: 1})
+		},
+		RetryFind: func(ctx context.Context, q find.Query, prev find.Result) (find.Result, error) {
+			return find.Retry(ctx, client, prev, q, time.Now(), find.Options{Retries: 1})
+		},
+		Check: func(ctx context.Context, ref github.IssueRef, stale time.Duration) (check.Report, error) {
+			if stale == 0 {
+				stale = staleAfter
+			}
+			return check.Run(ctx, client, ref, time.Now(), stale)
 		},
 		Rules: func(ctx context.Context, repo string) (rules.Report, error) {
 			return rules.Run(ctx, client, repo, rules.Options{})
@@ -121,18 +167,11 @@ func tuiSources(user string, q find.Query) tui.Sources {
 		Health: func(ctx context.Context, repo string) (health.Report, error) {
 			return health.Run(ctx, client, repo, healthWindowDays, time.Now())
 		},
-		OpenURL: openURL,
-		Now:     time.Now,
+		ParseQuery: func(line string) (find.Query, error) { return parseQueryLine(line, limit) },
+		Searches:   store,
+		OpenURL:    openURL,
+		Now:        time.Now,
 	}
-	if len(q.Scopes) > 0 {
-		src.Find = func(ctx context.Context, progress func(find.Progress)) (find.Result, error) {
-			return find.Run(ctx, client, q, time.Now(), find.Options{Progress: progress, Retries: 1})
-		}
-		src.RetryFind = func(ctx context.Context, prev find.Result) (find.Result, error) {
-			return find.Retry(ctx, client, prev, q, time.Now(), find.Options{Retries: 1})
-		}
-	}
-	return src
 }
 
 // openURL opens a web page in the user's browser. Only http(s) URLs are accepted,
