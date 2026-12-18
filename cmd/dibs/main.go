@@ -26,6 +26,8 @@ const usage = `dibs: find open source issues that are actually free.
 Usage:
   dibs <command> [flags] [arguments]
 
+Run plain dibs in a terminal to open the interactive TUI.
+
 Commands:
   health <owner/repo>...   How welcoming is this project to outside contributors?
   check  <issue>           Is this issue free to work on?

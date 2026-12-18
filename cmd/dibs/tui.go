@@ -114,7 +114,8 @@ func runTUI(ctx context.Context, args []string, stdout, stderr io.Writer) error 
 		return errUsage
 	}
 	store := tuiStore()
-	opts := tui.Options{User: *user, WatchInterval: *watchInterval}
+	_, tokenSource := github.TokenSource()
+	opts := tui.Options{User: *user, WatchInterval: *watchInterval, NoToken: tokenSource == ""}
 	switch {
 	case len(scopes) > 0:
 		opts.QueryLine = formatQueryLine(q)

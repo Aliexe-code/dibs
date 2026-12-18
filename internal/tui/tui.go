@@ -84,6 +84,7 @@ type Options struct {
 	// find". Empty means: the default saved search, else the most recent one,
 	// else the Find tab opens the search prompt.
 	QueryLine string
+	NoToken   bool // show the first-run anonymous-rate-limit banner
 	// WatchInterval is the time between Watch polls. 0 means 10m; anything
 	// below a minute is raised to a minute.
 	WatchInterval time.Duration
@@ -313,6 +314,9 @@ func (m *model) startup() {
 		line, _ = m.cfg.Startup()
 	}
 	if line == "" || m.src.ParseQuery == nil {
+		if m.src.ParseQuery != nil && line == "" {
+			m.tab = tabFind
+		}
 		return
 	}
 	q, err := m.src.ParseQuery(line)
