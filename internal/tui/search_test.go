@@ -9,6 +9,8 @@ import (
 	"strings"
 	"testing"
 
+	"charm.land/bubbles/v2/progress"
+	"charm.land/bubbles/v2/spinner"
 	tea "charm.land/bubbletea/v2"
 	"github.com/charmbracelet/x/ansi"
 
@@ -521,4 +523,96 @@ func TestSearchPromptListsMarkersAndDefault(t *testing.T) {
 	h, _, _ := searchHarness(t, savedConfig(), Options{})
 	h.press("2", "s", "down")
 	h.contains("Saved", "Recent", "> gfi", "default", "  prom", kubeLine)
+}
+
+func TestSearchPromptTabInsertsExampleWhenEmpty(t *testing.T) {
+	h, f, _ := searchHarness(t, config.Config{}, Options{})
+	h.press("2")
+	h.contains("tab example")
+	h.press("tab")
+	if got := h.prompt().input.Value(); got != exampleQuery {
+		t.Fatalf("input after tab = %q, want %q", got, exampleQuery)
+	}
+	h.lacks("tab example")
+	h.press("enter")
+	if f.numFind() != 1 {
+		t.Fatalf("Find calls = %d, want 1", f.numFind())
+	}
+}
+
+func TestFindFreeOnlyToggleFiltersAndRestores(t *testing.T) {
+	h, _, _ := searchHarness(t, config.Config{}, Options{QueryLine: "org:etcd-io"})
+	h.press("2")
+	h.contains("STALE-CLAIM", "FREE", "etcd-io/bbolt#1400", "kubernetes/kubernetes#99999")
+	h.press("f")
+	h.contains("[FREE only]", "FREE", "kubernetes/kubernetes#99999")
+	h.lacks("etcd-io/bbolt#1400", "STALE-CLAIM")
+	h.press("?")
+	h.contains("f all verdicts")
+	h.press("?", "f")
+	h.lacks("[FREE only]")
+	h.contains("etcd-io/bbolt#1400", "STALE-CLAIM")
+}
+
+func TestFindFreeOnlyHiddenWhenQueryAlreadyFreeOnly(t *testing.T) {
+	h, _, _ := searchHarness(t, config.Config{}, Options{QueryLine: "org:etcd-io --free-only"})
+	h.press("2", "?")
+	h.lacks("f free only")
+}
+
+func TestNoTokenBannerIsDismissible(t *testing.T) {
+	h, _, _ := searchHarness(t, config.Config{}, Options{NoToken: true})
+	h.contains("No GitHub token found", "x dismiss")
+	h.press("x")
+	h.lacks("No GitHub token found", "x dismiss")
+}
+
+func TestProgressBarAndSpinnerAnimateDuringScan(t *testing.T) {
+	src := (&fakes{}).all()
+	src.Watch = (&watchStub{}).watch
+	m := newModel(context.Background(), src, findOpts)
+	m.Update(tea.WindowSizeMsg{Width: 100, Height: 30})
+	m.Update(keyMsg("2"))
+
+	// Spinner tick advances spinner while busy.
+	beforeSpin := m.spin.View()
+	_, spinCmd := m.Update(m.spin.Tick())
+	if spinCmd == nil {
+		t.Fatal("spinner stopped ticking while Find is loading")
+	}
+	if m.spin.View() == beforeSpin {
+		t.Errorf("spinner frame did not advance from %q", beforeSpin)
+	}
+
+	// Close channels so waitProgress does not block in the synchronous test.
+	closed := make(chan find.Progress)
+	close(closed)
+	m.findCh = closed
+
+	// Progress update triggers a spring animation FrameMsg chain on the progress bar.
+	_, cmd := m.Update(findProgressMsg{seq: m.findSeq, p: find.Progress{Checked: 50, Total: 100}})
+	for _, msg := range runAll(cmd) {
+		if frame, ok := msg.(progress.FrameMsg); ok {
+			m.Update(frame)
+		}
+	}
+	v := ansi.Strip(m.View().Content)
+	if !strings.Contains(v, "Checking 50/100…") || !strings.Contains(v, "%") {
+		t.Errorf("expected animated progress bar during scan:\n%s", v)
+	}
+
+	// Watch progress updates the Watch progress bar too.
+	m.Update(keyMsg("4"))
+	m.watchCh = closed
+	_, wcmd := m.Update(watchProgressMsg{seq: m.watchSeq, p: find.Progress{Checked: 3, Total: 10}})
+	for _, msg := range runAll(wcmd) {
+		if frame, ok := msg.(progress.FrameMsg); ok {
+			m.Update(frame)
+		}
+	}
+	wv := ansi.Strip(m.View().Content)
+	if !strings.Contains(wv, "Checking 3/10…") || !strings.Contains(wv, "%") {
+		t.Errorf("expected Watch progress bar during poll:\n%s", wv)
+	}
+	_ = spinner.TickMsg{}
 }

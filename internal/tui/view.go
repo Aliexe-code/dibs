@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"charm.land/bubbles/v2/key"
+	"charm.land/bubbles/v2/progress"
 	tea "charm.land/bubbletea/v2"
 	"charm.land/lipgloss/v2"
 	"github.com/charmbracelet/x/ansi"
@@ -42,37 +43,50 @@ func (m *model) header() string {
 	if user == "" {
 		user = m.rep.User
 	}
-	s := "dibs"
+	plain := "dibs"
+	styled := m.th.title.Render("dibs")
 	if user != "" {
-		s += " · " + user
+		plain += " · " + user
+		styled += m.th.muted.Render(" · ") + m.th.accent.Render(user)
 	}
 	if (m.tab == tabFind || m.tab == tabWatch) && m.queryLine != "" && m.top() == nil {
+		qLabel := m.queryLine
 		if name := m.savedNameOf(m.queryLine); name != "" {
-			s += " · " + name
-		} else {
-			s += " · " + m.queryLine
+			qLabel = name
 		}
+		plain += " · " + qLabel
+		styled += m.th.muted.Render(" · ") + m.th.repo.Render(qLabel)
 	}
-	if m.width > 2 {
-		s = ansi.Truncate(s, m.width-2, "…")
+	if m.tab == tabFind && m.findFreeOnly && m.top() == nil {
+		plain += " [FREE only]"
+		styled += " " + m.th.ok.Bold(true).Render("[FREE only]")
 	}
-	return " " + m.th.title.Render(s)
+	if m.width > 2 && ansi.StringWidth(plain) > m.width-2 {
+		return " " + m.th.title.Render(ansi.Truncate(plain, m.width-2, "…"))
+	}
+	return " " + styled
 }
 
 func (m *model) tabBar() string {
 	names := [numTabs]string{"1 My PRs", "2 Find", "3 Review requests", "4 Watch"}
-	if n := m.watchUnseen(); n > 0 {
-		names[tabWatch] += fmt.Sprintf(" (%d)", n)
+	unseen := m.watchUnseen()
+	if unseen > 0 {
+		names[tabWatch] += fmt.Sprintf(" (%d)", unseen)
 	}
 	parts := make([]string, numTabs)
 	for i, n := range names {
-		if tab(i) == m.tab {
+		switch {
+		case tab(i) == m.tab:
 			parts[i] = m.th.tabOn.Render(n)
-		} else {
+		case tab(i) == tabWatch && unseen > 0:
+			badge := fmt.Sprintf(" (%d)", unseen)
+			parts[i] = lipgloss.NewStyle().Padding(0, 1).Render(
+				m.th.tabOff.UnsetPadding().Render("4 Watch") + m.th.tabBadge.Render(badge))
+		default:
 			parts[i] = m.th.tabOff.Render(n)
 		}
 	}
-	return " " + strings.Join(parts, m.th.muted.Render(" · "))
+	return " " + strings.Join(parts, m.th.muted.Render("·"))
 }
 
 // footer is the status line followed by the help.
@@ -98,22 +112,53 @@ func (m *model) helpSet() helpSet {
 	}
 	switch {
 	case m.stateOf(m.tab) == stateNoQuery:
-		return m.keys.helpFor(helpFindIdle)
+		h := m.keys.helpFor(helpFindIdle)
+		if m.tab != tabFind || !m.opts.NoToken || m.noTokenDismissed {
+			h = h.without("x")
+		}
+		return h
 	case !m.showingList():
 		if m.tab == tabWatch && m.watchLoad.loaded {
 			return m.keys.helpFor(helpWatchEmpty).with(m.searchKeys()...)
+		}
+		if m.tab == tabFind && m.findLoad.loaded && m.findFreeOnly {
+			all := m.keys.freeOnly
+			all.SetHelp("f", "all verdicts")
+			return m.keys.helpFor(helpIdle).with(append(m.searchKeys(), all)...)
 		}
 		return m.keys.helpFor(helpIdle).with(m.searchKeys()...)
 	case m.tab == tabReview:
 		return m.keys.helpFor(helpReview)
 	case m.tab == tabFind && m.canRetry():
-		return m.keys.helpFor(helpFindFailed).with(m.searchKeys()...)
+		return m.findHelpWithToggle(helpFindFailed).with(m.searchKeys()...)
 	case m.tab == tabFind:
-		return m.keys.helpFor(helpFind).with(m.searchKeys()...)
+		return m.findHelpWithToggle(helpFind).with(m.searchKeys()...)
 	case m.tab == tabWatch:
 		return m.keys.helpFor(helpWatch).with(m.searchKeys()...)
 	}
 	return m.keys.helpFor(helpMine)
+}
+
+func (m *model) findHelpWithToggle(c helpCtx) helpSet {
+	h := m.keys.helpFor(c)
+	if m.queryFreeOnly() {
+		return h.without("f")
+	}
+	if m.findFreeOnly {
+		for i := range h.short {
+			if h.short[i].Help().Key == "f" {
+				h.short[i].SetHelp("f", "all verdicts")
+			}
+		}
+		for c := range h.full {
+			for i := range h.full[c] {
+				if h.full[c][i].Help().Key == "f" {
+					h.full[c][i].SetHelp("f", "all verdicts")
+				}
+			}
+		}
+	}
+	return h
 }
 
 // searchKeys are the keys that search from the Find and Watch tabs: s when
@@ -147,6 +192,9 @@ func (m *model) promptHelp() helpSet {
 		return h
 	}
 	h := m.keys.helpFor(helpPromptSearch)
+	if m.prompt.input.Value() != "" {
+		h = h.without("tab")
+	}
 	e, picked := m.picked()
 	if len(m.entries()) == 0 {
 		h = h.without("↑/↓")
@@ -169,7 +217,7 @@ func (m *model) statusLine() string {
 	case m.status != "":
 		s = m.th.ok.Render(m.status)
 	case m.busy() && m.hasContent():
-		s = m.spin.View() + m.th.muted.Render(" Refreshing…"+m.progressSuffix())
+		s = m.spin.View() + m.th.accent.Render(" Refreshing…") + m.th.muted.Render(m.progressSuffix())
 	case m.top() != nil:
 		s = m.scrollHint(m.top())
 	case m.tab == tabFind && m.findLoad.loaded:
@@ -232,7 +280,8 @@ func (m *model) findSummary() string {
 		if m.src.RetryFind != nil {
 			hint += ", press F to retry them"
 		}
-		summary = ansi.Truncate(summary, max(m.width-2-ansi.StringWidth(hint), 1), "…") + hint
+		summary = ansi.Truncate(summary, max(m.width-2-ansi.StringWidth(hint), 1), "…")
+		return m.th.muted.Render(summary) + m.th.err.Render(hint)
 	}
 	return m.th.muted.Render(summary)
 }
@@ -298,12 +347,30 @@ func (m *model) body() string {
 		return m.message("My PRs and review requests are not available.")
 	case stateNoQuery:
 		if m.tab == tabWatch {
-			return m.message("No search to watch yet. Press s to search or pick a saved search, for example:", "", "  "+m.th.accent.Render(exampleQuery))
+			card := m.th.box.Width(max(m.width-6, 20)).Render(strings.Join([]string{
+				"No search to watch yet. Press " + m.th.accent.Bold(true).Render("s") + " to search or pick a saved search, for example:",
+				"",
+				"  " + m.th.accent.Bold(true).Render(exampleQuery),
+			}, "\n"))
+			return m.message(strings.Split(card, "\n")...)
 		}
-		lines := []string{"No search yet. Press s to search, for example:", "", "  " + m.th.accent.Render(exampleQuery), "", "  " + m.th.muted.Render("Save a search with S; press ? for all keys.")}
-		if m.opts.NoToken {
-			lines = append([]string{"No GitHub token found. Anonymous access is limited to 60 requests an hour.", "  Run gh auth login or set GITHUB_TOKEN.", ""}, lines...)
+		card := m.th.box.Width(max(m.width-6, 20)).Render(strings.Join([]string{
+			"No search yet. Press " + m.th.accent.Bold(true).Render("s") + " to search, for example:",
+			"",
+			"  " + m.th.accent.Bold(true).Render(exampleQuery),
+			"",
+			m.th.muted.Render("Save a search with S; press ? for all keys."),
+		}, "\n"))
+		var lines []string
+		if m.opts.NoToken && !m.noTokenDismissed {
+			warn := m.th.warnBox.Width(max(m.width-6, 20)).Render(strings.Join([]string{
+				m.th.unknown.Bold(true).Render("No GitHub token found. Anonymous access is limited to 60 requests an hour."),
+				"Run " + m.th.repo.Render("gh auth login") + " or set " + m.th.repo.Render("GITHUB_TOKEN") + ".  " + m.th.muted.Render("(x to dismiss)"),
+			}, "\n"))
+			lines = append(lines, strings.Split(warn, "\n")...)
+			lines = append(lines, "")
 		}
+		lines = append(lines, strings.Split(card, "\n")...)
 		return m.message(lines...)
 	case stateError:
 		err := m.load.err
@@ -315,11 +382,29 @@ func (m *model) body() string {
 		}
 		return m.message(m.th.err.Render("Could not load: "+err.Error()), "", m.th.muted.Render("press R to retry"))
 	case stateLoading:
-		return m.message(m.spin.View() + " " + m.loadingText())
+		return m.loadingView()
 	case stateEmpty:
 		return m.message(m.emptyText())
 	}
 	return m.activeList().View()
+}
+
+func (m *model) loadingView() string {
+	lines := []string{m.spin.View() + " " + m.th.selected.Render(m.loadingText())}
+	if m.tab == tabFind && m.findProg.Total > 0 {
+		lines = append(lines, "", m.renderProgressBar(&m.findProgBar))
+	} else if m.tab == tabWatch && m.watchProg.Total > 0 {
+		lines = append(lines, "", m.renderProgressBar(&m.watchProgBar))
+	}
+	if (m.tab == tabFind || m.tab == tabWatch) && m.queryLine != "" {
+		lines = append(lines, "", m.th.muted.Render("query: ")+m.th.repo.Render(m.queryLine))
+	}
+	card := m.th.box.Width(max(m.width-6, 20)).Render(strings.Join(lines, "\n"))
+	return m.message(strings.Split(card, "\n")...)
+}
+
+func (m *model) renderProgressBar(bar *progress.Model) string {
+	return bar.View()
 }
 
 func (m *model) loadingText() string {
@@ -349,6 +434,9 @@ func (m *model) loadingText() string {
 func (m *model) emptyText() string {
 	switch m.tab {
 	case tabFind:
+		if m.findFreeOnly {
+			return "No FREE issues in this result. Press f to show stale-claimed issues too."
+		}
 		if m.queryLine != "" {
 			return "No free issues found for " + m.queryLine + "."
 		}

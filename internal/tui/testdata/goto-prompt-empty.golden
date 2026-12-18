@@ -1,10 +1,10 @@
  dibs · alice
- 1 My PRs · 2 Find · 3 Review requests · 4 Watch
-  go to  issue URL, owner/repo#123, or owner/repo
-
+  1 My PRs · 2 Find · 3 Review requests · 4 Watch
+  ╭──────────────────────────────────────────────────────────────────────────────────────────────╮
+  │  go to   issue URL, owner/repo#123, or owner/repo                                            │
+  ╰──────────────────────────────────────────────────────────────────────────────────────────────╯
 
   Try https://github.com/etcd-io/bbolt/issues/1400 or etcd-io/bbolt.
-
 
 
 

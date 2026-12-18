@@ -160,7 +160,7 @@ func (d *rowDelegate) Render(w io.Writer, m list.Model, index int, item list.Ite
 	selected := index == m.Index()
 	marker := "  "
 	if selected {
-		marker = th.accent.Render("▸ ")
+		marker = th.accent.Bold(true).Render("▸ ")
 	}
 	title := func(s string) string {
 		if selected {
@@ -206,7 +206,7 @@ func (d *rowDelegate) Render(w io.Writer, m list.Model, index int, item list.Ite
 		}
 		cells := []string{
 			marker + sideStyle.Render(fit(side, sideWidth)),
-			th.muted.Render(fit(ref(p.Repo, p.Number), repoW)),
+			th.repo.Render(fit(ref(p.Repo, p.Number), repoW)),
 			fit(textfmt.OneLine(p.Status.Reason), reasonW),
 			th.muted.Render(fitRight(ageText, d.ageW)),
 		}
@@ -244,7 +244,7 @@ func (d *rowDelegate) Render(w io.Writer, m list.Model, index int, item list.Ite
 		}
 		cells := []string{
 			marker + verdictStyle(c.Verdict, th).Render(fit(string(c.Verdict), d.verdW)),
-			th.muted.Render(fit(ref(c.Repo, c.Number), repoW)),
+			th.repo.Render(fit(ref(c.Repo, c.Number), repoW)),
 			th.muted.Render(fitRight(textfmt.Age(d.now(), c.LastActivity), d.issAgeW)),
 		}
 		if cmtW > 0 {
@@ -278,13 +278,13 @@ func (d *rowDelegate) Render(w io.Writer, m list.Model, index int, item list.Ite
 		if d.hasNew {
 			badge := strings.Repeat(" ", 3)
 			if e.unseen {
-				badge = th.accent.Render("new")
+				badge = th.nudge.Render("new")
 			}
 			lead += badge + gap
 		}
 		cells := []string{
 			lead + verdictStyle(e.c.Verdict, th).Render(fit(string(e.c.Verdict), d.verdW)),
-			th.muted.Render(fit(ref(e.c.Repo, e.c.Number), repoW)),
+			th.repo.Render(fit(ref(e.c.Repo, e.c.Number), repoW)),
 			th.muted.Render(fitRight(foundTime(d.now(), e.found), d.foundW)),
 		}
 		if titleW > 0 {
@@ -303,7 +303,7 @@ func (d *rowDelegate) Render(w io.Writer, m list.Model, index int, item list.Ite
 			titleW = width - markerWidth - d.repoW - updW - 2*colGap
 		}
 		cells := []string{
-			marker + th.muted.Render(fit(ref(r.Repo, r.Number), d.repoW)),
+			marker + th.repo.Render(fit(ref(r.Repo, r.Number), d.repoW)),
 			title(fit(textfmt.OneLine(r.Title), max(titleW, 1))),
 		}
 		if byW > 0 {

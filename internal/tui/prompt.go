@@ -50,14 +50,20 @@ func (p *prompt) label() string {
 	return "search"
 }
 
-// setWidth sizes the input to what the label leaves over.
+// setWidth sizes the input to what the label pill and rounded card leave over.
 func (p *prompt) setWidth(w int) {
-	p.input.SetWidth(max(w-2-len(p.label())-2-1, 10))
+	// Outer margin (2*2) + box border (2) + box padding (2) + label pill (len+2) + gap (2) + safety (2)
+	p.input.SetWidth(max(w-12-len(p.label()), 10))
 }
 
 // restyle applies the terminal's colours to the input.
 func (p *prompt) restyle(th theme) {
 	st := textinput.DefaultStyles(th.dark)
+	st.Focused.Prompt = th.accent.Bold(true)
+	st.Focused.Text = th.selected
+	st.Focused.Placeholder = th.muted
+	st.Cursor.Color = th.caret
+	st.Cursor.Shape = tea.CursorBar
 	st.Cursor.Blink = false // a static cursor: no timers to run or to wait for
 	p.input.SetStyles(st)
 }
@@ -152,6 +158,11 @@ func (m *model) promptKey(msg tea.KeyPressMsg) tea.Cmd {
 		return m.submitGoto()
 	case key.Matches(msg, k.promptRun):
 		return m.submitName()
+	case p.kind == promptSearch && key.Matches(msg, k.promptExample) && p.input.Value() == "":
+		p.input.SetValue(exampleQuery)
+		p.input.CursorEnd()
+		p.err = ""
+		return nil
 	case p.kind == promptSearch && key.Matches(msg, k.promptPick):
 		m.movePick(msg.String() == "down")
 		return nil
@@ -258,24 +269,31 @@ func (m *model) deletePicked() tea.Cmd {
 	return m.saveConfig()
 }
 
-// promptBody is what the Find tab shows while a prompt is open.
+// promptBody is what the tab shows while a prompt is open.
 func (m *model) promptBody() string {
 	p := m.prompt
-	lines := []string{"  " + m.th.accent.Render(p.label()) + "  " + p.input.View(), "  " + m.th.err.Render(p.err)}
-	if p.err == "" {
-		lines[1] = ""
+	boxW := max(m.width-4, 20)
+	cardLines := []string{m.th.pill.Render(p.label()) + "  " + p.input.View()}
+	if p.err != "" {
+		cardLines = append(cardLines, m.th.err.Bold(true).Render(p.err))
 	}
+	if p.kind == promptSearch && m.width >= 68 {
+		cardLines = append(cardLines, m.th.muted.Render(`flags: --label "..."  --text "..."  --days N  --stale-days N  --free-only  --limit N`))
+	}
+	card := m.th.box.Width(boxW).Render(strings.Join(cardLines, "\n"))
+	lines := []string{"  " + strings.ReplaceAll(card, "\n", "\n  ")}
 	if p.kind == promptName {
-		lines = append(lines, "  "+m.th.muted.Render("search: "+m.queryLine))
+		lines = append(lines, "  "+m.th.muted.Render("search: ")+m.th.repo.Render(m.queryLine))
 	} else if p.kind == promptGoto {
 		lines = append(lines, m.targetLines()...)
 	} else {
 		lines = append(lines, m.entryLines()...)
 	}
-	for i, l := range lines {
-		lines[i] = ansi.Truncate(l, m.width, "…")
+	out := strings.Split(strings.Join(lines, "\n"), "\n")
+	for i, l := range out {
+		out[i] = ansi.Truncate(l, m.width, "…")
 	}
-	return strings.Join(lines, "\n")
+	return strings.Join(out, "\n")
 }
 
 // entryLines is the Saved and Recent list under the search prompt.
@@ -294,10 +312,10 @@ func (m *model) entryLines() []string {
 	es := m.entries()
 	for i, e := range es {
 		if i == 0 && e.saved {
-			lines = append(lines, "", "  "+m.th.muted.Render("Saved"))
+			lines = append(lines, "", "  "+m.th.title.Render("Saved"))
 		}
 		if !e.saved && (i == 0 || es[i-1].saved) {
-			lines = append(lines, "  "+m.th.muted.Render("Recent"))
+			lines = append(lines, "  "+m.th.title.Render("Recent"))
 		}
 		lines = append(lines, m.entryLine(i, e, width))
 	}
@@ -307,19 +325,31 @@ func (m *model) entryLines() []string {
 // entryLine is one row: a marker, the name (saved ones) and the query, and the
 // default marker.
 func (m *model) entryLine(i int, e entry, nameWidth int) string {
-	marker, text := "  ", e.query
-	if e.saved {
-		text = e.name + strings.Repeat(" ", nameWidth-ansi.StringWidth(e.name)) + "  " + e.query
-	}
 	isDefault := e.saved && e.name == m.cfg.Default
+	pad := ""
+	if e.saved {
+		pad = strings.Repeat(" ", nameWidth-ansi.StringWidth(e.name))
+	}
 	if i == m.prompt.pick {
-		if isDefault {
-			text += "  default"
+		var body string
+		if e.saved {
+			body = e.name + pad + "  " + e.query
+		} else {
+			body = e.query
 		}
-		return "  " + m.th.accent.Render("> "+text)
+		if isDefault {
+			body += "  default"
+		}
+		return "  " + m.th.accent.Bold(true).Render("> "+body)
+	}
+	var row string
+	if e.saved {
+		row = m.th.repo.Bold(true).Render(e.name) + pad + "  " + e.query
+	} else {
+		row = e.query
 	}
 	if isDefault {
-		text = ansi.Truncate(text, max(m.width-2-len(marker)-9, 1), "…") + m.th.muted.Render("  default")
+		row += m.th.ok.Bold(true).Render("  default")
 	}
-	return "  " + marker + text
+	return "    " + row
 }

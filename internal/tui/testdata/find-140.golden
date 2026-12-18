@@ -1,5 +1,5 @@
  dibs · alice · org:etcd-io --label "good first issue"
- 1 My PRs · 2 Find · 3 Review requests · 4 Watch
+  1 My PRs · 2 Find · 3 Review requests · 4 Watch
 
 ▸ STALE-CLAIM  etcd-io/bbolt#1400             1d    3 comments  db: Open accepts a file truncated below meta.Pgid, then faults on the first…
   STALE-CLAIM  etcd-io/etcd#19001            13d     1 comment  server: lease renewal can race with revoke
@@ -27,4 +27,4 @@
 
 
  scanned 42 issues · kept 3 · dropped: HAS-OPEN-PR 20, CLAIMED 15, TRACKING 3 · errors 1
-s search • enter details • o open • g go to • r rules • / filter • R refresh • ? help • q quit • y copy
+s search • enter details • o open • g go to • r rules • / filter • R refresh • ? help • q quit • f free only • y copy

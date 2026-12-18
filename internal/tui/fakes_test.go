@@ -392,6 +392,8 @@ func fakeParse(line string) (find.Query, error) {
 				return find.Query{}, errors.New("--stale-days must be more than 0")
 			}
 			q.StaleAfter = time.Duration(n) * 24 * time.Hour
+		case a == "--free-only":
+			q.Want = []check.Verdict{check.Free}
 		case strings.HasPrefix(a, "--"):
 		default:
 			q.Scopes = append(q.Scopes, a)

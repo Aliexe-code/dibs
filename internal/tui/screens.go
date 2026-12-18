@@ -253,7 +253,7 @@ func (m *model) prLines(p mine.PR, inner int) []string {
 		"",
 		lipgloss.NewStyle().Bold(true).Width(inner).Render(textfmt.OneLine(p.Title)),
 		"",
-		m.hang("URL", p.URL, inner),
+		m.hang("URL", m.th.repo.Underline(true).Render(p.URL), inner),
 		m.hang("Side", sideStyle.Render(sideSentence(p.Status.On)), inner),
 		m.hang("Reason", p.Status.Reason, inner),
 	}
@@ -291,18 +291,22 @@ func (m *model) issueScreenLines(s *screen, inner int) []string {
 // and the last comments.
 func (m *model) issueLines(r check.Report, inner int) []string {
 	now := m.src.Now()
-	labels := "-"
+	labels := m.th.muted.Render("-")
 	if len(r.Labels) > 0 {
-		labels = strings.Join(r.Labels, ", ")
+		styled := make([]string, len(r.Labels))
+		for i, l := range r.Labels {
+			styled[i] = m.th.repo.Render(l)
+		}
+		labels = strings.Join(styled, m.th.muted.Render(", "))
 	}
 	lines := []string{
 		lipgloss.NewStyle().Bold(true).Width(inner).Render(textfmt.OneLine(r.Title)),
 		"",
-		m.hang("URL", r.URL, inner),
+		m.hang("URL", m.th.repo.Underline(true).Render(r.URL), inner),
 		m.hang("Verdict", verdictStyle(r.Verdict, &m.th).Render(string(r.Verdict)), inner),
 		m.hang("Advice", r.Advice, inner),
 		m.hang("Labels", labels, inner),
-		m.hang("Author", "@"+r.Author, inner),
+		m.hang("Author", m.th.repo.Render("@"+r.Author), inner),
 		m.hang("Created", fmt.Sprintf("%s (%s)", r.Created.Format("2006-01-02"), textfmt.Ago(now, r.Created)), inner),
 		m.hang("Last active", textfmt.Ago(now, r.LastActivity), inner),
 		"",
@@ -312,9 +316,9 @@ func (m *model) issueLines(r check.Report, inner int) []string {
 		lines = append(lines, m.th.muted.Render("  none"))
 	}
 	for _, c := range r.Claims {
-		s := fmt.Sprintf("@%s via %s, since %s, last active %s", c.User, c.Via, c.Since.Format("2006-01-02"), textfmt.Ago(now, c.LastActivity))
+		s := fmt.Sprintf("%s via %s, since %s, last active %s", m.th.repo.Render("@"+c.User), c.Via, c.Since.Format("2006-01-02"), textfmt.Ago(now, c.LastActivity))
 		if c.Stale {
-			s += "  " + m.th.unknown.Render("STALE")
+			s += "  " + m.th.unknown.Bold(true).Render("STALE")
 		}
 		lines = append(lines, m.indented(s, inner))
 	}
@@ -323,7 +327,19 @@ func (m *model) issueLines(r check.Report, inner int) []string {
 		lines = append(lines, m.th.muted.Render("  none"))
 	}
 	for _, pr := range r.LinkedPRs {
-		s := fmt.Sprintf("#%d %s @%s, %s: %s", pr.Number, pr.State, pr.Author, textfmt.Ago(now, pr.Updated), textfmt.OneLine(pr.Title))
+		stStyle := m.th.muted
+		switch pr.State {
+		case "open":
+			stStyle = m.th.ok.Bold(true)
+		case "merged":
+			stStyle = m.th.accent.Bold(true)
+		}
+		s := fmt.Sprintf("%s %s %s, %s: %s",
+			m.th.repo.Render(fmt.Sprintf("#%d", pr.Number)),
+			stStyle.Render(pr.State),
+			m.th.repo.Render("@"+pr.Author),
+			textfmt.Ago(now, pr.Updated),
+			textfmt.OneLine(pr.Title))
 		lines = append(lines, m.indented(s, inner))
 	}
 	if len(r.RecentComments) > 0 {
@@ -334,7 +350,7 @@ func (m *model) issueLines(r check.Report, inner int) []string {
 		if rs := []rune(body); len(rs) > maxCommentRunes {
 			body = string(rs[:maxCommentRunes-1]) + "…"
 		}
-		s := fmt.Sprintf("%s @%s: %s", c.CreatedAt.Format("2006-01-02"), c.User.Login, body)
+		s := fmt.Sprintf("%s %s: %s", m.th.muted.Render(c.CreatedAt.Format("2006-01-02")), m.th.repo.Render("@"+c.User.Login), body)
 		lines = append(lines, m.indented(s, inner))
 	}
 	return lines
@@ -361,7 +377,7 @@ func (m *model) rulesLines(s *screen, inner int) []string {
 	rep := s.rules
 	var lines []string
 	if rep.Contributing != "" {
-		lines = append(lines, "Read first: "+rep.Contributing, "")
+		lines = append(lines, m.th.muted.Render("Read first: ")+m.th.repo.Render(rep.Contributing), "")
 	}
 	if len(rep.Rules) == 0 {
 		lines = append(lines, "No contribution rules detected. Read the README and recent merged PRs.")
@@ -370,19 +386,25 @@ func (m *model) rulesLines(s *screen, inner int) []string {
 	for _, r := range rep.Rules {
 		idW = max(idW, len(r.ID))
 	}
-	for _, sec := range []struct{ title, level string }{{"REQUIRED", rules.Required}, {"LIKELY", rules.Likely}} {
+	for _, sec := range []struct {
+		title, level string
+		style        lipgloss.Style
+	}{
+		{"REQUIRED", rules.Required, m.th.onYou},
+		{"LIKELY", rules.Likely, m.th.unknown.Bold(true)},
+	} {
 		first := true
 		for _, r := range rep.Rules {
 			if r.Level != sec.level {
 				continue
 			}
 			if first {
-				lines = append(lines, m.heading(sec.title))
+				lines = append(lines, sec.style.Render(sec.title))
 				first = false
 			}
 			text := lipgloss.NewStyle().Width(max(inner-2-idW-2, 10)).Render(
-				r.Summary + "\n" + m.th.muted.Render("do: ") + r.Do + "\n" + m.th.muted.Render("evidence: ") + strings.Join(r.Evidence, "; "))
-			lines = append(lines, lipgloss.JoinHorizontal(lipgloss.Top, "  "+m.th.accent.Render(fit(r.ID, idW))+"  ", text), "")
+				r.Summary + "\n" + m.th.ok.Render("do: ") + r.Do + "\n" + m.th.muted.Render("evidence: ") + strings.Join(r.Evidence, "; "))
+			lines = append(lines, lipgloss.JoinHorizontal(lipgloss.Top, "  "+m.th.accent.Bold(true).Render(fit(r.ID, idW))+"  ", text), "")
 		}
 	}
 	for _, n := range rep.Notes {

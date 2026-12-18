@@ -26,7 +26,7 @@ func golden(t *testing.T, name, got string) {
 		if err := os.MkdirAll("testdata", 0o755); err != nil {
 			t.Fatal(err)
 		}
-		if err := os.WriteFile(path, []byte(got), 0o644); err != nil {
+		if err := os.WriteFile(path, []byte(trimLineSpace(got)), 0o644); err != nil {
 			t.Fatal(err)
 		}
 		return

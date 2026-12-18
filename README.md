@@ -357,8 +357,9 @@ s search • enter details • o open • g go to • r rules • h health • R
 | `r` / `h` | the repo's rules / health |
 | `o` | open the selected link in the browser |
 | `y` | copy the selected link (OSC 52, works over SSH in most terminals) |
-| `s` | type a new search (Find, Watch); `enter` runs it, `esc` cancels |
+| `s` | type a new search (Find, Watch); `enter` runs it, `tab` fills an example, `esc` cancels |
 | `S` | save the current search under a name (Find) |
+| `f` | toggle showing only `FREE` issues (Find) |
 | `a` | toggle between newly free and all current free issues (Watch) |
 | `g` | jump to an issue by URL or `owner/repo#123`, or a repo by URL or `owner/repo` |
 | `↑` `↓` in the search prompt | pick a saved or recent search; `ctrl+d` makes it the default, `ctrl+x` deletes it |

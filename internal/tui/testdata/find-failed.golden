@@ -1,5 +1,5 @@
  dibs · alice · org:etcd-io --label "good first issue"
- 1 My PRs · 2 Find · 3 Review requests · 4 Watch
+  1 My PRs · 2 Find · 3 Review requests · 4 Watch
 
 ▸ STALE-CLAIM  etcd-io/bbolt#1400             1d    3 comments  db: Open accepts a file truncated b…
   STALE-CLAIM  etcd-io/etcd#19001            13d     1 comment  server: lease renewal can race with…

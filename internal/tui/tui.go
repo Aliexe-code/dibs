@@ -20,6 +20,7 @@ import (
 	"charm.land/bubbles/v2/help"
 	"charm.land/bubbles/v2/key"
 	"charm.land/bubbles/v2/list"
+	"charm.land/bubbles/v2/progress"
 	"charm.land/bubbles/v2/spinner"
 	tea "charm.land/bubbletea/v2"
 
@@ -254,12 +255,17 @@ type model struct {
 	rulesCache  map[string]rules.Report
 	healthCache map[string]health.Report
 
-	mineList   list.Model
-	findList   list.Model
-	reviewList list.Model
-	watchList  list.Model
-	spin       spinner.Model
-	help       help.Model
+	mineList     list.Model
+	findList     list.Model
+	reviewList   list.Model
+	watchList    list.Model
+	spin         spinner.Model
+	findProgBar  progress.Model
+	watchProgBar progress.Model
+	help         help.Model
+
+	findFreeOnly     bool // client-side toggle on Find: show only FREE issues
+	noTokenDismissed bool // user dismissed the first-run no-token banner
 
 	status    string // transient message shown in the footer
 	statusErr bool
@@ -283,7 +289,8 @@ func newModel(ctx context.Context, src Sources, opts Options) *model {
 		opts.WatchInterval = minWatchInterval
 	}
 	m := &model{
-		ctx: ctx, cancel: cancel, src: src, opts: opts, keys: newKeyMap(), spin: spinner.New(), help: help.New(),
+		ctx: ctx, cancel: cancel, src: src, opts: opts, keys: newKeyMap(),
+		spin: spinner.New(spinner.WithSpinner(spinner.MiniDot)), help: help.New(),
 		rulesCache: map[string]rules.Report{}, healthCache: map[string]health.Report{},
 	}
 	m.mineList = newList(&m.th, src.Now)
@@ -359,6 +366,19 @@ func runProgram(parent context.Context, m *model, opts ...tea.ProgramOption) err
 	return err
 }
 
+func newProgressBar(th theme, width int) progress.Model {
+	p := progress.New(progress.WithColors(th.progFrom, th.progTo), progress.WithWidth(max(width, 20)))
+	p.PercentageStyle = th.muted
+	return p
+}
+
+func (m *model) progWidth() int {
+	if !m.sized {
+		return 44
+	}
+	return min(max(m.width-12, 20), 56)
+}
+
 // applyTheme rebuilds the palette for a dark or light terminal background and
 // pushes it into the widgets.
 func (m *model) applyTheme(dark bool) {
@@ -368,6 +388,16 @@ func (m *model) applyTheme(dark bool) {
 	}
 	m.help.Styles = m.th.helpStyles()
 	m.spin.Style = m.th.accent
+	w := m.progWidth()
+	fp, wp := m.findProgBar.Percent(), m.watchProgBar.Percent()
+	m.findProgBar = newProgressBar(m.th, w)
+	m.watchProgBar = newProgressBar(m.th, w)
+	if fp > 0 {
+		m.findProgBar.SetPercent(fp)
+	}
+	if wp > 0 {
+		m.watchProgBar.SetPercent(wp)
+	}
 	for _, l := range []*list.Model{&m.mineList, &m.findList, &m.reviewList, &m.watchList} {
 		l.Styles = m.th.listStyles()
 	}
@@ -444,6 +474,7 @@ func (m *model) startFind(fetch func(context.Context, func(find.Progress)) (find
 	seq, ctx, wasBusy := m.findSeq, m.ctx, m.busy()
 	m.findLoad.loading, m.findLoad.err = true, nil
 	m.findProg = find.Progress{}
+	m.findProgBar = newProgressBar(m.th, m.progWidth())
 	ch := make(chan find.Progress, 1)
 	m.findCh = ch
 	run := func() tea.Msg {
@@ -490,7 +521,12 @@ func (m *model) onFindProgress(msg findProgressMsg) tea.Cmd {
 		return nil
 	}
 	m.findProg = msg.p
-	return waitProgress(msg.seq, m.findCh)
+	next := waitProgress(msg.seq, m.findCh)
+	if msg.p.Total > 0 {
+		pct := min(max(float64(msg.p.Checked)/float64(msg.p.Total), 0), 1)
+		return tea.Batch(next, m.findProgBar.SetPercent(pct))
+	}
+	return next
 }
 
 // watchPoll starts a poll now, if there is a watched search and none is in
@@ -506,6 +542,7 @@ func (m *model) watchPoll() tea.Cmd {
 	wasBusy := m.busy()
 	m.watchBusy, m.watchLoad.loading = true, true
 	m.watchProg = find.Progress{}
+	m.watchProgBar = newProgressBar(m.th, m.progWidth())
 	ch := make(chan find.Progress, 1)
 	m.watchCh = ch
 	run := func() tea.Msg {
@@ -563,7 +600,12 @@ func (m *model) onWatchProgress(msg watchProgressMsg) tea.Cmd {
 		return nil
 	}
 	m.watchProg = msg.p
-	return waitProgress(msg.seq, m.watchCh)
+	next := waitProgress(msg.seq, m.watchCh)
+	if msg.p.Total > 0 {
+		pct := min(max(float64(msg.p.Checked)/float64(msg.p.Total), 0), 1)
+		return tea.Batch(next, m.watchProgBar.SetPercent(pct))
+	}
+	return next
 }
 
 // onWatchTick fires the Watch timer: it polls when a poll is due, and otherwise
@@ -748,6 +790,7 @@ func (m *model) ensureFind() tea.Cmd {
 // remembers the line as a recent search.
 func (m *model) runSearch(line string, q find.Query) tea.Cmd {
 	m.query, m.queryLine = q, line
+	m.findFreeOnly = false
 	m.startLine, m.startErr = "", ""
 	m.findRes = find.Result{}
 	m.findLoad = loadState{}
@@ -813,6 +856,19 @@ func (m *model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		if m.busy() {
 			m.spin, cmd = m.spin.Update(msg)
 		}
+	case progress.FrameMsg:
+		var cmds []tea.Cmd
+		if m.findProgBar.IsAnimating() {
+			var c tea.Cmd
+			m.findProgBar, c = m.findProgBar.Update(msg)
+			cmds = append(cmds, c)
+		}
+		if m.watchProgBar.IsAnimating() {
+			var c tea.Cmd
+			m.watchProgBar, c = m.watchProgBar.Update(msg)
+			cmds = append(cmds, c)
+		}
+		cmd = tea.Batch(cmds...)
 	case mineLoaded:
 		cmd = m.onMineLoaded(msg)
 	case findLoaded:
@@ -897,7 +953,20 @@ func (m *model) onFindLoaded(msg findLoaded) tea.Cmd {
 	}
 	m.findLoad.loaded, m.findLoad.err = true, nil
 	m.findRes = msg.res
-	return route(tabFind, setItems(&m.findList, &m.th, m.src.Now, issueItems(msg.res.Candidates)))
+	return route(tabFind, setItems(&m.findList, &m.th, m.src.Now, m.findDisplayItems()))
+}
+
+func (m *model) findDisplayItems() []list.Item {
+	if !m.findFreeOnly {
+		return issueItems(m.findRes.Candidates)
+	}
+	var free []check.Report
+	for _, c := range m.findRes.Candidates {
+		if c.Verdict == check.Free {
+			free = append(free, c)
+		}
+	}
+	return issueItems(free)
 }
 
 // route makes the result of cmd return to the list of tab t.
@@ -966,6 +1035,12 @@ func (m *model) onKey(msg tea.KeyPressMsg) tea.Cmd {
 		return m.refresh()
 	case key.Matches(msg, k.retryFailed):
 		return m.retryFailed()
+	case key.Matches(msg, k.freeOnly) && top == nil && m.tab == tabFind && m.findLoad.loaded && !m.queryFreeOnly():
+		m.findFreeOnly = !m.findFreeOnly
+		return route(tabFind, setItems(&m.findList, &m.th, m.src.Now, m.findDisplayItems()))
+	case key.Matches(msg, k.dismiss) && top == nil && m.tab == tabFind && m.stateOf(tabFind) == stateNoQuery && m.opts.NoToken && !m.noTokenDismissed:
+		m.noTokenDismissed = true
+		return nil
 	case key.Matches(msg, k.search) && top == nil && (m.tab == tabFind || m.tab == tabWatch):
 		m.openSearchPrompt()
 		return nil
@@ -1001,6 +1076,10 @@ func (m *model) onKey(msg tea.KeyPressMsg) tea.Cmd {
 		return cmd
 	}
 	return nil
+}
+
+func (m *model) queryFreeOnly() bool {
+	return len(m.query.Want) == 1 && m.query.Want[0] == check.Free
 }
 
 func (m *model) quit() tea.Cmd {
@@ -1205,6 +1284,8 @@ func (m *model) layout() {
 		return
 	}
 	m.help.SetWidth(m.width)
+	m.findProgBar.SetWidth(m.progWidth())
+	m.watchProgBar.SetWidth(m.progWidth())
 	if m.prompt != nil {
 		m.prompt.setWidth(m.width)
 	}
