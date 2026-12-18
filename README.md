@@ -581,6 +581,22 @@ GitHub account, so two logins never share data. Your token is never stored and n
 cache key. The directory is private to you (mode 0700) and so are the files (0600). A damaged
 entry is treated as missing. `dibs doctor` reports the cache, and `dibs cache clear` empties it.
 
+### `dibs preflight [flags] [path]`
+
+Run local checks before opening a pull request. `preflight` verifies that the
+path is a Git repository on a branch with an upstream and no uncommitted or
+untracked changes. It does not contact GitHub.
+
+```console
+$ dibs preflight
+repository  ok    /home/ali/src/project
+worktree    ok    clean
+branch      ok    feat/fix
+upstream    ok    origin/feat/fix
+```
+
+Use `--json` for scripts and CI.
+
 ## Roadmap
 
 - **v0.1**: `health`, `check`
