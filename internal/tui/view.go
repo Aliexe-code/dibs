@@ -9,9 +9,6 @@ import (
 	tea "charm.land/bubbletea/v2"
 	"charm.land/lipgloss/v2"
 	"github.com/charmbracelet/x/ansi"
-
-	"github.com/Aliexe-code/dibs/internal/mine"
-	"github.com/Aliexe-code/dibs/internal/textfmt"
 )
 
 // headerHeight is the title line plus the tab bar.
@@ -67,11 +64,28 @@ func (m *model) footer() string {
 }
 
 func (m *model) helpSet() helpSet {
-	return m.keys.helpFor(len(m.stack) > 0, m.tab == tabReview, m.tab != tabFind)
+	if top := m.top(); top != nil {
+		switch top.kind {
+		case screenPR:
+			return m.keys.helpFor(helpPR)
+		case screenIssue:
+			return m.keys.helpFor(helpIssue)
+		case screenRules:
+			return m.keys.helpFor(helpRules)
+		}
+		return m.keys.helpFor(helpHealth)
+	}
+	switch {
+	case !m.showingList():
+		return m.keys.helpFor(helpIdle)
+	case m.tab == tabReview:
+		return m.keys.helpFor(helpReview)
+	}
+	return m.keys.helpFor(helpMine)
 }
 
 // statusLine is one line: a transient message, else "Refreshing…", else the
-// report's notes.
+// tab's own summary (report notes, or the find scan summary).
 func (m *model) statusLine() string {
 	var s string
 	switch {
@@ -79,84 +93,93 @@ func (m *model) statusLine() string {
 		s = m.th.err.Render(m.status)
 	case m.status != "":
 		s = m.th.ok.Render(m.status)
-	case m.load.loading && m.load.loaded:
+	case m.busy() && m.hasContent():
 		s = m.spin.View() + m.th.muted.Render(" Refreshing…")
-	case m.load.loaded && len(m.rep.Notes) > 0:
+	case m.top() != nil:
+		s = m.scrollHint(m.top())
+	case m.tab == tabFind && m.findLoad.loaded:
+		s = m.th.muted.Render(m.findRes.Summary())
+	case m.tab != tabFind && m.load.loaded && len(m.rep.Notes) > 0:
 		s = m.th.muted.Render("note: " + strings.Join(m.rep.Notes, " · "))
 	}
 	return " " + ansi.Truncate(s, max(m.width-2, 1), "…")
 }
 
-func (m *model) body() string {
-	if len(m.stack) > 0 {
-		return m.detailView(m.stack[len(m.stack)-1])
+// hasContent reports whether something is already on screen to refresh, as
+// opposed to a first load that shows its own spinner.
+func (m *model) hasContent() bool {
+	if top := m.top(); top != nil {
+		return top.load.loaded
 	}
 	if m.tab == tabFind {
-		return m.findView()
+		return m.findLoad.loaded
 	}
-	loadingText, emptyText := "Loading your pull requests…", "You have no open pull requests."
-	if m.tab == tabReview {
-		loadingText, emptyText = "Loading review requests…", "Nobody has asked for your review."
+	return m.load.loaded
+}
+
+// scrollHint shows how far a scrolling view is from its top, when it scrolls at all.
+func (m *model) scrollHint(s *screen) string {
+	if s.vp.TotalLineCount() <= s.vp.Height() {
+		return ""
 	}
-	switch {
-	case m.src.Mine == nil:
+	return m.th.muted.Render(fmt.Sprintf("%d%% · ↑/↓ scroll", int(s.vp.ScrollPercent()*100)))
+}
+
+func (m *model) body() string {
+	if top := m.top(); top != nil {
+		return top.vp.View()
+	}
+	switch m.stateOf(m.tab) {
+	case stateUnavailable:
+		if m.tab == tabFind {
+			return m.message("Nothing to search yet. Start dibs with a scope, for example:", "",
+				"  "+m.th.accent.Render(`dibs tui org:etcd-io --label "good first issue"`))
+		}
 		return m.message("My PRs and review requests are not available.")
-	case m.load.err != nil:
-		return m.message(m.th.err.Render("Could not load: "+m.load.err.Error()), "", m.th.muted.Render("press R to retry"))
-	case !m.load.loaded:
-		return m.message(m.spin.View() + " " + loadingText)
-	case !m.showingList():
-		return m.message(emptyText)
+	case stateError:
+		err := m.load.err
+		if m.tab == tabFind {
+			err = m.findLoad.err
+		}
+		return m.message(m.th.err.Render("Could not load: "+err.Error()), "", m.th.muted.Render("press R to retry"))
+	case stateLoading:
+		return m.message(m.spin.View() + " " + m.loadingText())
+	case stateEmpty:
+		return m.message(m.emptyText())
 	}
 	return m.activeList().View()
 }
 
-// findView is the slice-1 placeholder for the Find tab.
-func (m *model) findView() string {
-	lines := []string{"Find arrives in the next release"}
-	if q := m.opts.FindQuery; q != "" {
-		lines = append(lines, "", m.th.muted.Render("Query: "+q))
+func (m *model) loadingText() string {
+	switch m.tab {
+	case tabFind:
+		if m.opts.FindQuery != "" {
+			return "Searching " + m.opts.FindQuery + "…"
+		}
+		return "Searching…"
+	case tabReview:
+		return "Loading review requests…"
 	}
-	return m.message(lines...)
+	return "Loading your pull requests…"
+}
+
+func (m *model) emptyText() string {
+	switch m.tab {
+	case tabFind:
+		if m.opts.FindQuery != "" {
+			return "No free issues found for " + m.opts.FindQuery + "."
+		}
+		return "No free issues found."
+	case tabReview:
+		return "Nobody has asked for your review."
+	}
+	return "You have no open pull requests."
 }
 
 // message indents text a little and wraps it to the window.
 func (m *model) message(lines ...string) string {
 	return lipgloss.NewStyle().Padding(1, 2).Width(m.width).Render(strings.Join(lines, "\n"))
 }
-
-// detailView shows everything about one PR.
-func (m *model) detailView(d detail) string {
-	p, now := d.pr, m.src.Now()
-	inner := m.width - 4 // two cells of padding on each side
-	valueW := max(inner-detailLabelWidth-1, 20)
-	row := func(label, value string) string {
-		return lipgloss.JoinHorizontal(lipgloss.Top,
-			m.th.label.Render(fit(label, detailLabelWidth))+" ",
-			lipgloss.NewStyle().Width(valueW).Render(value))
-	}
-	_, sideStyle := sideLabel(p.Status.On, &m.th)
-	lines := []string{
-		m.th.muted.Render("My PRs › " + ref(p.Repo, p.Number)),
-		"",
-		lipgloss.NewStyle().Bold(true).Width(inner).Render(textfmt.OneLine(p.Title)),
-		"",
-		row("URL", p.URL),
-		row("Side", sideStyle.Render(sideSentence(p.Status.On))),
-		row("Reason", p.Status.Reason),
-	}
-	if !p.Status.Since.IsZero() {
-		lines = append(lines, row("Waiting", fmt.Sprintf("%s (since %s)", textfmt.Age(now, p.Status.Since), p.Status.Since.Format("2006-01-02"))))
-	}
-	if p.Status.Nudge {
-		days := int(mine.NudgeAfter.Hours() / 24)
-		lines = append(lines, "", lipgloss.NewStyle().Width(inner).Render(m.th.nudge.Render(fmt.Sprintf(
-			"A polite ping is due: this has waited %d+ days on others. Leave a short, friendly comment asking if anything blocks the review.", days))))
-	}
-	return lipgloss.NewStyle().Padding(0, 2).Width(m.width).Render(strings.Join(lines, "\n"))
-}
-
-const detailLabelWidth = 8
 
 // clip keeps at most h lines and pads with blank lines to exactly h.
 func clip(s string, h int) string {

@@ -8,7 +8,6 @@ import (
 	"flag"
 	"fmt"
 	"io"
-	"sort"
 	"strings"
 	"text/tabwriter"
 	"time"
@@ -116,7 +115,7 @@ func printFind(w io.Writer, res find.Result, now time.Time) {
 	fmt.Fprintln(tw, "VERDICT\tISSUE\tACTIVE\tCOMMENTS\tTITLE")
 	for _, cand := range res.Candidates {
 		fmt.Fprintf(tw, "%s\t%s#%d\t%s\t%d\t%s\n",
-			cand.Verdict, cand.Repo, cand.Number, ago(now, cand.LastActivity),
+			cand.Verdict, cand.Repo, cand.Number, textfmt.Ago(now, cand.LastActivity),
 			cand.Comments, flatTitle(cand.Title, 70))
 	}
 	tw.Flush()
@@ -126,46 +125,10 @@ func printFind(w io.Writer, res find.Result, now time.Time) {
 		fmt.Fprintln(w, lines[i+1])
 		fmt.Fprintf(w, "  %s\n", cand.URL)
 	}
-	fmt.Fprintln(w, scanFooter(res.Scanned, res.Kept, len(res.Candidates), res.Rejected, res.Errors))
+	fmt.Fprintln(w, res.Summary())
 }
 
 // flatTitle flattens a title to one line and truncates it to n runes.
 func flatTitle(s string, n int) string {
 	return truncate(textfmt.OneLine(s), n)
-}
-
-// scanFooter summarises a search: how many issues were scanned, kept (and
-// shown, when fewer), and dropped by verdict.
-func scanFooter(scanned, kept, shown int, rejected map[check.Verdict]int, errs int) string {
-	keptStr := fmt.Sprint(kept)
-	if kept > shown {
-		keptStr = fmt.Sprintf("%d (showing %d)", kept, shown)
-	}
-	return fmt.Sprintf("scanned %d issues · kept %s · dropped: %s · errors %d",
-		scanned, keptStr, droppedSummary(rejected), errs)
-}
-
-func droppedSummary(rejected map[check.Verdict]int) string {
-	if len(rejected) == 0 {
-		return "none"
-	}
-	type entry struct {
-		verdict check.Verdict
-		count   int
-	}
-	entries := make([]entry, 0, len(rejected))
-	for v, n := range rejected {
-		entries = append(entries, entry{v, n})
-	}
-	sort.Slice(entries, func(i, j int) bool {
-		if entries[i].count != entries[j].count {
-			return entries[i].count > entries[j].count
-		}
-		return entries[i].verdict < entries[j].verdict
-	})
-	parts := make([]string, len(entries))
-	for i, e := range entries {
-		parts[i] = fmt.Sprintf("%s %d", e.verdict, e.count)
-	}
-	return strings.Join(parts, ", ")
 }

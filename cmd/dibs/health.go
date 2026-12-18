@@ -13,6 +13,7 @@ import (
 
 	"github.com/Aliexe-code/dibs/internal/github"
 	"github.com/Aliexe-code/dibs/internal/health"
+	"github.com/Aliexe-code/dibs/internal/textfmt"
 )
 
 const healthHelp = `Usage: dibs health [flags] <owner/repo>...
@@ -103,11 +104,11 @@ func printHealth(w io.Writer, reports []health.Report, now time.Time) {
 	for _, r := range reports {
 		release := "-"
 		if r.LastRelease != "" {
-			release = fmt.Sprintf("%s (%s)", r.LastRelease, ago(now, r.LastReleaseAt))
+			release = fmt.Sprintf("%s (%s)", r.LastRelease, textfmt.Ago(now, r.LastReleaseAt))
 		}
 		fmt.Fprintf(tw, "%s\t%d\t%d\t%s\t%s\t%s\t%d\t%s\t%s\t%s\n",
-			r.Repo, r.Score, r.OutsideAuthors, pct(r.OutsideAcceptance), daysStr(r.MedianFirstReply),
-			daysStr(r.MedianMergeDays), r.EasyIssues, compact(r.Stars), ago(now, r.LastPush), release)
+			r.Repo, r.Score, r.OutsideAuthors, textfmt.Pct(r.OutsideAcceptance), textfmt.Days(r.MedianFirstReply),
+			textfmt.Days(r.MedianMergeDays), r.EasyIssues, textfmt.Compact(r.Stars), textfmt.Ago(now, r.LastPush), release)
 	}
 	tw.Flush()
 	for _, r := range reports {
@@ -115,43 +116,4 @@ func printHealth(w io.Writer, reports []health.Report, now time.Time) {
 			fmt.Fprintf(w, "note: %s: %s\n", r.Repo, n)
 		}
 	}
-}
-
-func pct(f float64) string {
-	if f < 0 {
-		return "-"
-	}
-	return fmt.Sprintf("%.0f%%", f*100)
-}
-
-func daysStr(d float64) string {
-	if d < 0 {
-		return "-"
-	}
-	return fmt.Sprintf("%.1fd", d)
-}
-
-func compact(n int) string {
-	if n >= 1000 {
-		return fmt.Sprintf("%.1fk", float64(n)/1000)
-	}
-	return fmt.Sprint(n)
-}
-
-func ago(now, t time.Time) string {
-	if t.IsZero() {
-		return "-"
-	}
-	d := now.Sub(t)
-	switch {
-	case d < time.Hour:
-		return "just now"
-	case d < 48*time.Hour:
-		return fmt.Sprintf("%dh ago", int(d.Hours()))
-	case d < 60*24*time.Hour:
-		return fmt.Sprintf("%dd ago", int(d.Hours()/24))
-	case d < 730*24*time.Hour:
-		return fmt.Sprintf("%dmo ago", int(d.Hours()/24/30))
-	}
-	return fmt.Sprintf("%dy ago", int(d.Hours()/24/365))
 }

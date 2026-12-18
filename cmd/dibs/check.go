@@ -15,6 +15,7 @@ import (
 
 	"github.com/Aliexe-code/dibs/internal/check"
 	"github.com/Aliexe-code/dibs/internal/github"
+	"github.com/Aliexe-code/dibs/internal/textfmt"
 )
 
 const checkHelp = `Usage: dibs check [flags] <issue>
@@ -74,7 +75,7 @@ func runCheck(ctx context.Context, args []string, stdout, stderr io.Writer) erro
 func printCheck(w io.Writer, r check.Report, now time.Time, color bool) {
 	fmt.Fprintf(w, "%s#%d  %s\n%s\n", r.Repo, r.Number, r.Title, r.URL)
 	fmt.Fprintf(w, "state: %s · opened %s by %s · last activity %s\n",
-		r.State, r.Created.Format("2006-01-02"), r.Author, ago(now, r.LastActivity))
+		r.State, r.Created.Format("2006-01-02"), r.Author, textfmt.Ago(now, r.LastActivity))
 	if len(r.Labels) > 0 {
 		fmt.Fprintf(w, "labels: %s\n", strings.Join(r.Labels, ", "))
 	}
@@ -85,7 +86,7 @@ func printCheck(w io.Writer, r check.Report, now time.Time, color bool) {
 	}
 	tw := tabwriter.NewWriter(w, 0, 0, 2, ' ', 0)
 	for _, pr := range r.LinkedPRs {
-		fmt.Fprintf(tw, "  #%d\t%s\t%s\t%s\t%s\n", pr.Number, pr.State, pr.Author, ago(now, pr.Updated), truncate(pr.Title, 60))
+		fmt.Fprintf(tw, "  #%d\t%s\t%s\t%s\t%s\n", pr.Number, pr.State, pr.Author, textfmt.Ago(now, pr.Updated), truncate(pr.Title, 60))
 	}
 	tw.Flush()
 
@@ -100,7 +101,7 @@ func printCheck(w io.Writer, r check.Report, now time.Time, color bool) {
 			stale = "STALE"
 		}
 		fmt.Fprintf(tw, "  %s\tvia %s\tsince %s\tlast active %s\t%s\n",
-			c.User, c.Via, c.Since.Format("2006-01-02"), ago(now, c.LastActivity), stale)
+			c.User, c.Via, c.Since.Format("2006-01-02"), textfmt.Ago(now, c.LastActivity), stale)
 	}
 	tw.Flush()
 

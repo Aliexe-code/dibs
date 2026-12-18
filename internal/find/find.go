@@ -199,3 +199,45 @@ func verdictRank(v check.Verdict) int {
 		return 2
 	}
 }
+
+// Summary describes a search in one line: how many issues were scanned, kept
+// (and shown, when fewer) and dropped by verdict.
+func (r Result) Summary() string {
+	return ScanSummary(r.Scanned, r.Kept, len(r.Candidates), r.Rejected, r.Errors)
+}
+
+// ScanSummary is the one-line summary of a scan, shared by every command that
+// scans issues: how many were scanned, kept (and shown, when fewer), and dropped by verdict.
+func ScanSummary(scanned, kept, shown int, rejected map[check.Verdict]int, errs int) string {
+	keptStr := fmt.Sprint(kept)
+	if kept > shown {
+		keptStr = fmt.Sprintf("%d (showing %d)", kept, shown)
+	}
+	return fmt.Sprintf("scanned %d issues · kept %s · dropped: %s · errors %d",
+		scanned, keptStr, droppedSummary(rejected), errs)
+}
+
+func droppedSummary(rejected map[check.Verdict]int) string {
+	if len(rejected) == 0 {
+		return "none"
+	}
+	type entry struct {
+		verdict check.Verdict
+		count   int
+	}
+	entries := make([]entry, 0, len(rejected))
+	for v, n := range rejected {
+		entries = append(entries, entry{v, n})
+	}
+	sort.Slice(entries, func(i, j int) bool {
+		if entries[i].count != entries[j].count {
+			return entries[i].count > entries[j].count
+		}
+		return entries[i].verdict < entries[j].verdict
+	})
+	parts := make([]string, len(entries))
+	for i, e := range entries {
+		parts[i] = fmt.Sprintf("%s %d", e.verdict, e.count)
+	}
+	return strings.Join(parts, ", ")
+}

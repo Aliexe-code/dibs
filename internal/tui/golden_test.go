@@ -50,7 +50,7 @@ func TestGoldenScreens(t *testing.T) {
 		{"my-prs-full-help", []string{"?"}, 100, 30},
 		{"pr-detail", []string{"down", "enter"}, 100, 30},
 		{"review-requests", []string{"3"}, 100, 30},
-		{"find-placeholder", []string{"2"}, 100, 30},
+		{"find-no-scope", []string{"2"}, 100, 30},
 		{"too-small", nil, 50, 10},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -76,6 +76,28 @@ func TestGoldenLayoutWidths(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			f := &fakes{mineFn: func(int) (mine.Report, error) { return layoutReport(), nil }}
 			h := newTestModel(t, f.sources())
+			h.resize(tc.w, tc.h)
+			h.press(tc.keys...)
+			golden(t, tc.name, h.view()+"\n")
+		})
+	}
+}
+
+func TestGoldenFindAndDrillDown(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		keys []string
+		w, h int
+	}{
+		{"find-100", []string{"2"}, 100, 30},
+		{"find-140", []string{"2"}, 140, 30},
+		{"find-72", []string{"2"}, 72, 20},
+		{"issue-detail", []string{"2", "enter"}, 100, 30},
+		{"rules-view", []string{"r"}, 100, 30},
+		{"health-view", []string{"h"}, 100, 30},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			h := newTestModel(t, (&fakes{}).all(), findOpts)
 			h.resize(tc.w, tc.h)
 			h.press(tc.keys...)
 			golden(t, tc.name, h.view()+"\n")

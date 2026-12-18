@@ -45,7 +45,7 @@ type Sources struct {
 
 // Options configures what the UI shows.
 type Options struct {
-	FindQuery string // human description of the Find query, shown in the Find tab
+	FindQuery string // human description of the Find query ("org:etcd-io · good first issue")
 	User      string // shown in the header; the report's user is used when empty
 }
 
@@ -72,6 +72,24 @@ type mineLoaded struct {
 	err error
 }
 
+// findLoaded is the result of one load of Sources.Find, with the same seq rule.
+type findLoaded struct {
+	seq int
+	res find.Result
+	err error
+}
+
+// screenLoaded is the result of a load started by a view on the stack (a
+// recheck, or the rules or health of a repo). It is applied only if the view is
+// still on the stack and seq is still its newest load.
+type screenLoaded struct {
+	id   int
+	seq  int
+	repo string // for caching rules and health
+	val  any    // check.Report, rules.Report or health.Report
+	err  error
+}
+
 // routed carries a message produced by one tab's list (the result of its
 // filter command) back to that same list, whichever tab is active by then.
 type routed struct {
@@ -85,15 +103,12 @@ type openedMsg struct {
 	err error
 }
 
-// loadState is the state of the one Mine load that fills tabs 1 and 3.
+// loadState is the state of one load.
 type loadState struct {
 	loading bool
-	loaded  bool // a report has arrived at least once
+	loaded  bool // a result has arrived at least once
 	err     error
 }
-
-// detail is one entry of the navigation stack: a PR opened with enter.
-type detail struct{ pr mine.PR }
 
 // model is the root model. Update never blocks or performs I/O: every load and
 // every OpenURL call is a tea.Cmd.
@@ -111,13 +126,23 @@ type model struct {
 	bodyH         int
 
 	tab   tab
-	stack []detail // detail views, top last
+	stack []*screen // views pushed on top of the tab, top last
 
 	seq  int // newest Mine load; older results are stale
 	load loadState
 	rep  mine.Report
 
+	findSeq  int
+	findLoad loadState
+	findRes  find.Result
+
+	screenSeq   int // newest load of any stacked view
+	nextID      int
+	rulesCache  map[string]rules.Report
+	healthCache map[string]health.Report
+
 	mineList   list.Model
+	findList   list.Model
 	reviewList list.Model
 	spin       spinner.Model
 	help       help.Model
@@ -137,8 +162,12 @@ func newModel(ctx context.Context, src Sources, opts Options) *model {
 	if src.Now == nil {
 		src.Now = time.Now
 	}
-	m := &model{ctx: ctx, cancel: cancel, src: src, opts: opts, keys: newKeyMap(), spin: spinner.New(), help: help.New()}
+	m := &model{
+		ctx: ctx, cancel: cancel, src: src, opts: opts, keys: newKeyMap(), spin: spinner.New(), help: help.New(),
+		rulesCache: map[string]rules.Report{}, healthCache: map[string]health.Report{},
+	}
 	m.mineList = newList(&m.th, src.Now)
+	m.findList = newList(&m.th, src.Now)
 	m.reviewList = newList(&m.th, src.Now)
 	m.applyTheme(true)
 	return m
@@ -182,7 +211,7 @@ func (m *model) applyTheme(dark bool) {
 	m.th = newTheme(dark)
 	m.help.Styles = m.th.helpStyles()
 	m.spin.Style = m.th.accent
-	for _, l := range []*list.Model{&m.mineList, &m.reviewList} {
+	for _, l := range []*list.Model{&m.mineList, &m.findList, &m.reviewList} {
 		l.Styles = m.th.listStyles()
 	}
 }
@@ -192,23 +221,61 @@ func (m *model) Init() tea.Cmd {
 	return tea.Batch(m.loadMine(), tea.RequestBackgroundColor)
 }
 
+// busy reports whether any load is in flight, i.e. whether the spinner must spin.
+func (m *model) busy() bool {
+	if m.load.loading || m.findLoad.loading {
+		return true
+	}
+	for _, s := range m.stack {
+		if s.load.loading {
+			return true
+		}
+	}
+	return false
+}
+
+// withSpinner starts the spinner's tick chain unless one is already running.
+func (m *model) withSpinner(run tea.Cmd, wasBusy bool) tea.Cmd {
+	if wasBusy {
+		return run
+	}
+	return tea.Batch(run, m.spin.Tick)
+}
+
 // loadMine starts a load. The result carries the new sequence number.
 func (m *model) loadMine() tea.Cmd {
 	if m.src.Mine == nil {
 		return nil
 	}
 	m.seq++
-	seq, ctx, fetch := m.seq, m.ctx, m.src.Mine
-	spinning := m.load.loading
+	seq, ctx, fetch, wasBusy := m.seq, m.ctx, m.src.Mine, m.busy()
 	m.load.loading, m.load.err = true, nil
-	run := func() tea.Msg {
+	return m.withSpinner(func() tea.Msg {
 		rep, err := fetch(ctx)
 		return mineLoaded{seq: seq, rep: rep, err: err}
+	}, wasBusy)
+}
+
+// loadFind starts a load of the Find tab.
+func (m *model) loadFind() tea.Cmd {
+	if m.src.Find == nil {
+		return nil
 	}
-	if spinning {
-		return run
+	m.findSeq++
+	seq, ctx, fetch, wasBusy := m.findSeq, m.ctx, m.src.Find, m.busy()
+	m.findLoad.loading, m.findLoad.err = true, nil
+	return m.withSpinner(func() tea.Msg {
+		res, err := fetch(ctx)
+		return findLoaded{seq: seq, res: res, err: err}
+	}, wasBusy)
+}
+
+// ensureFind loads the Find tab the first time it is shown.
+func (m *model) ensureFind() tea.Cmd {
+	if m.src.Find == nil || m.findLoad.loading || m.findLoad.loaded || m.findLoad.err != nil {
+		return nil
 	}
-	return tea.Batch(run, m.spin.Tick)
+	return m.loadFind()
 }
 
 // Update handles one message.
@@ -220,11 +287,15 @@ func (m *model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	case tea.BackgroundColorMsg:
 		m.applyTheme(msg.IsDark())
 	case spinner.TickMsg:
-		if m.load.loading {
+		if m.busy() {
 			m.spin, cmd = m.spin.Update(msg)
 		}
 	case mineLoaded:
 		cmd = m.onMineLoaded(msg)
+	case findLoaded:
+		cmd = m.onFindLoaded(msg)
+	case screenLoaded:
+		m.onScreenLoaded(msg)
 	case openedMsg:
 		if msg.err != nil {
 			m.setStatus(fmt.Sprintf("could not open %s: %v", msg.url, msg.err), true)
@@ -258,10 +329,13 @@ func (m *model) onMineLoaded(msg mineLoaded) tea.Cmd {
 	}
 	m.load.loaded, m.load.err = true, nil
 	m.rep = msg.rep
-	for i, d := range m.stack { // keep open detail views current
+	for _, s := range m.stack { // keep open PR views current
+		if s.kind != screenPR {
+			continue
+		}
 		for _, p := range msg.rep.Mine {
-			if p.Repo == d.pr.Repo && p.Number == d.pr.Number {
-				m.stack[i].pr = p
+			if p.Repo == s.pr.Repo && p.Number == s.pr.Number {
+				s.pr = p
 			}
 		}
 	}
@@ -269,6 +343,20 @@ func (m *model) onMineLoaded(msg mineLoaded) tea.Cmd {
 		route(tabMine, setItems(&m.mineList, &m.th, m.src.Now, prItems(msg.rep.Mine))),
 		route(tabReview, setItems(&m.reviewList, &m.th, m.src.Now, reviewItems(msg.rep.ReviewRequested))),
 	)
+}
+
+func (m *model) onFindLoaded(msg findLoaded) tea.Cmd {
+	if msg.seq != m.findSeq {
+		return nil
+	}
+	m.findLoad.loading = false
+	if msg.err != nil {
+		m.findLoad.err = msg.err
+		return nil
+	}
+	m.findLoad.loaded, m.findLoad.err = true, nil
+	m.findRes = msg.res
+	return route(tabFind, setItems(&m.findList, &m.th, m.src.Now, issueItems(msg.res.Candidates)))
 }
 
 // route makes the result of cmd return to the list of tab t.
@@ -299,15 +387,16 @@ func (m *model) onKey(msg tea.KeyPressMsg) tea.Cmd {
 		return nil
 	}
 	l := m.activeList()
-	if l != nil && l.SettingFilter() {
+	if l != nil && len(m.stack) == 0 && l.SettingFilter() {
 		var cmd tea.Cmd // typing a filter: every other key is text
 		*l, cmd = l.Update(msg)
 		return cmd
 	}
+	top := m.top()
 	switch {
 	case key.Matches(msg, k.back):
 		switch {
-		case len(m.stack) > 0:
+		case top != nil:
 			m.stack = m.stack[:len(m.stack)-1]
 		case l != nil && l.FilterState() != list.Unfiltered:
 			l.ResetFilter()
@@ -316,30 +405,38 @@ func (m *model) onKey(msg tea.KeyPressMsg) tea.Cmd {
 		}
 		return nil
 	case key.Matches(msg, k.tab1):
-		m.goTo(tabMine)
+		return m.goTo(tabMine)
 	case key.Matches(msg, k.tab2):
-		m.goTo(tabFind)
+		return m.goTo(tabFind)
 	case key.Matches(msg, k.tab3):
-		m.goTo(tabReview)
+		return m.goTo(tabReview)
 	case key.Matches(msg, k.next):
-		m.goTo((m.tab + 1) % numTabs)
+		return m.goTo((m.tab + 1) % numTabs)
 	case key.Matches(msg, k.prev):
-		m.goTo((m.tab + numTabs - 1) % numTabs)
+		return m.goTo((m.tab + numTabs - 1) % numTabs)
 	case key.Matches(msg, k.help):
 		m.help.ShowAll = !m.help.ShowAll
 	case key.Matches(msg, k.refresh):
-		if m.tab == tabFind {
-			m.setStatus("nothing to refresh here", false)
-			return nil
-		}
-		return m.loadMine()
+		return m.refresh()
 	case key.Matches(msg, k.open):
 		return m.openSelected()
 	case key.Matches(msg, k.copy):
 		return m.copySelected()
-	case key.Matches(msg, k.enter) && len(m.stack) == 0:
+	case key.Matches(msg, k.recheck):
+		if top != nil && top.kind == screenIssue {
+			return m.loadScreen(top)
+		}
+	case key.Matches(msg, k.rules):
+		return m.drill(screenRules)
+	case key.Matches(msg, k.health):
+		return m.drill(screenHealth)
+	case key.Matches(msg, k.enter) && top == nil:
 		return m.enter()
-	case len(m.stack) == 0 && l != nil && m.showingList():
+	case top != nil:
+		var cmd tea.Cmd
+		top.vp, cmd = top.vp.Update(msg) // scroll
+		return cmd
+	case l != nil && m.showingList():
 		var cmd tea.Cmd
 		*l, cmd = l.Update(msg)
 		return cmd
@@ -352,49 +449,104 @@ func (m *model) quit() tea.Cmd {
 	return tea.Quit
 }
 
-func (m *model) goTo(t tab) {
+// goTo shows a tab, loading Find the first time.
+func (m *model) goTo(t tab) tea.Cmd {
 	m.tab, m.stack = t, nil
+	if t == tabFind {
+		return m.ensureFind()
+	}
+	return nil
 }
 
-// enter opens the detail view of a PR, or the URL of a review request.
+// refresh reloads what is on screen.
+func (m *model) refresh() tea.Cmd {
+	if top := m.top(); top != nil {
+		switch top.kind {
+		case screenPR:
+			return m.loadMine()
+		default:
+			return m.loadScreen(top)
+		}
+	}
+	switch {
+	case m.tab == tabFind && m.src.Find != nil:
+		return m.loadFind()
+	case m.tab == tabFind:
+		m.setStatus("nothing to refresh here", false)
+		return nil
+	}
+	return m.loadMine()
+}
+
+// enter opens the detail view of the selected row, or the URL of a review request.
 func (m *model) enter() tea.Cmd {
 	if !m.showingList() {
 		return nil
 	}
 	switch it := m.activeList().SelectedItem().(type) {
 	case prItem:
-		m.stack = append(m.stack, detail{pr: it.pr})
+		m.push(&screen{kind: screenPR, pr: it.pr})
+	case issueItem:
+		m.push(&screen{kind: screenIssue, issue: it.c, load: loadState{loaded: true}})
 	case reviewItem:
 		return m.openSelected()
 	}
 	return nil
 }
 
-// activeList is the list of the current tab, or nil on the Find tab.
+// activeList is the list of the current tab.
 func (m *model) activeList() *list.Model { return m.listFor(m.tab) }
 
-// listFor is the list of tab t, or nil for the Find tab.
+// listFor is the list of tab t.
 func (m *model) listFor(t tab) *list.Model {
 	switch t {
 	case tabMine:
 		return &m.mineList
+	case tabFind:
+		return &m.findList
 	case tabReview:
 		return &m.reviewList
 	}
 	return nil
 }
 
+// tabState says what a tab's body shows.
+type tabState int
+
+const (
+	stateUnavailable tabState = iota // the source is nil
+	stateLoading
+	stateError
+	stateEmpty
+	stateList
+)
+
+func (m *model) stateOf(t tab) tabState {
+	src, ld, l := m.src.Mine != nil, m.load, m.listFor(t)
+	if t == tabFind {
+		src, ld = m.src.Find != nil, m.findLoad
+	}
+	switch {
+	case !src:
+		return stateUnavailable
+	case ld.err != nil:
+		return stateError
+	case !ld.loaded:
+		return stateLoading
+	case len(l.Items()) == 0:
+		return stateEmpty
+	}
+	return stateList
+}
+
 // showingList reports whether the current tab is showing its list rather than
 // a loading, error or empty message.
-func (m *model) showingList() bool {
-	l := m.activeList()
-	return l != nil && m.src.Mine != nil && m.load.err == nil && m.load.loaded && len(l.Items()) > 0
-}
+func (m *model) showingList() bool { return m.stateOf(m.tab) == stateList }
 
 // selectedURL is the URL of what the user is looking at.
 func (m *model) selectedURL() (string, bool) {
-	if n := len(m.stack); n > 0 {
-		return m.stack[n-1].pr.URL, true
+	if top := m.top(); top != nil {
+		return top.url(), true
 	}
 	if !m.showingList() {
 		return "", false
@@ -404,6 +556,27 @@ func (m *model) selectedURL() (string, bool) {
 		return it.pr.URL, true
 	case reviewItem:
 		return it.r.URL, true
+	case issueItem:
+		return it.c.URL, true
+	}
+	return "", false
+}
+
+// selectedRepo is the repository of what the user is looking at.
+func (m *model) selectedRepo() (string, bool) {
+	if top := m.top(); top != nil {
+		return top.repoName(), true
+	}
+	if !m.showingList() {
+		return "", false
+	}
+	switch it := m.activeList().SelectedItem().(type) {
+	case prItem:
+		return it.pr.Repo, true
+	case reviewItem:
+		return it.r.Repo, true
+	case issueItem:
+		return it.c.Repo, true
 	}
 	return "", false
 }
@@ -440,13 +613,19 @@ func (m *model) tooSmall() bool {
 	return m.sized && (m.width < minWidth || m.height < minHeight)
 }
 
-// layout sizes the lists to what the header and footer leave over.
+// layout sizes the lists and the top view to what the header and footer leave over.
 func (m *model) layout() {
 	if !m.sized || m.tooSmall() {
 		return
 	}
 	m.help.SetWidth(m.width)
 	m.bodyH = max(m.height-headerHeight-strings.Count(m.footer(), "\n")-1, 1)
-	m.mineList.SetSize(m.width, m.bodyH)
-	m.reviewList.SetSize(m.width, m.bodyH)
+	for _, l := range []*list.Model{&m.mineList, &m.findList, &m.reviewList} {
+		l.SetSize(m.width, m.bodyH)
+	}
+	if s := m.top(); s != nil {
+		s.vp.SetWidth(m.width)
+		s.vp.SetHeight(m.bodyH)
+		s.vp.SetContent(m.content(s))
+	}
 }

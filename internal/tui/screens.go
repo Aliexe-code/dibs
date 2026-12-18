@@ -1,0 +1,418 @@
+// SPDX-License-Identifier: Apache-2.0
+
+package tui
+
+import (
+	"fmt"
+	"strings"
+
+	"charm.land/bubbles/v2/viewport"
+	tea "charm.land/bubbletea/v2"
+	"charm.land/lipgloss/v2"
+
+	"github.com/Aliexe-code/dibs/internal/check"
+	"github.com/Aliexe-code/dibs/internal/github"
+	"github.com/Aliexe-code/dibs/internal/health"
+	"github.com/Aliexe-code/dibs/internal/mine"
+	"github.com/Aliexe-code/dibs/internal/rules"
+	"github.com/Aliexe-code/dibs/internal/textfmt"
+)
+
+type screenKind int
+
+const (
+	screenPR screenKind = iota
+	screenIssue
+	screenRules
+	screenHealth
+)
+
+// screen is one view on the navigation stack. All of them scroll in a viewport.
+type screen struct {
+	id   int
+	kind screenKind
+	vp   viewport.Model
+
+	pr     mine.PR      // screenPR
+	issue  check.Report // screenIssue: the snapshot, replaced by a recheck
+	repo   string       // screenRules, screenHealth
+	rules  rules.Report
+	health health.Report
+
+	load loadState
+	seq  int // newest load of this view; older results are dropped
+}
+
+func (s *screen) url() string {
+	switch s.kind {
+	case screenPR:
+		return s.pr.URL
+	case screenIssue:
+		return s.issue.URL
+	}
+	return "https://github.com/" + s.repo
+}
+
+func (s *screen) repoName() string {
+	switch s.kind {
+	case screenPR:
+		return s.pr.Repo
+	case screenIssue:
+		return s.issue.Repo
+	}
+	return s.repo
+}
+
+func (m *model) top() *screen {
+	if len(m.stack) == 0 {
+		return nil
+	}
+	return m.stack[len(m.stack)-1]
+}
+
+func (m *model) push(s *screen) {
+	m.nextID++
+	s.id = m.nextID
+	s.vp = viewport.New()
+	m.stack = append(m.stack, s)
+}
+
+// drill pushes the rules or health view of the selected repo. A repo already
+// fetched this session is shown from the cache without calling Sources.
+func (m *model) drill(kind screenKind) tea.Cmd {
+	repo, ok := m.selectedRepo()
+	if !ok {
+		m.setStatus("nothing selected", true)
+		return nil
+	}
+	if t := m.top(); t != nil && t.kind == kind {
+		return nil // already looking at it
+	}
+	s := &screen{kind: kind, repo: repo}
+	switch kind {
+	case screenRules:
+		if m.src.Rules == nil {
+			m.setStatus("rules are not available", true)
+			return nil
+		}
+		if rep, ok := m.rulesCache[repo]; ok {
+			s.rules, s.load.loaded = rep, true
+			m.push(s)
+			return nil
+		}
+	case screenHealth:
+		if m.src.Health == nil {
+			m.setStatus("health is not available", true)
+			return nil
+		}
+		if rep, ok := m.healthCache[repo]; ok {
+			s.health, s.load.loaded = rep, true
+			m.push(s)
+			return nil
+		}
+	}
+	m.push(s)
+	return m.loadScreen(s)
+}
+
+// loadScreen (re)loads what a stacked view shows: a recheck, or a repo's rules
+// or health. The result carries the view's new seq, so an older one is dropped.
+func (m *model) loadScreen(s *screen) tea.Cmd {
+	ctx, id, repo := m.ctx, s.id, s.repoName()
+	var fetch func() (any, error)
+	switch s.kind {
+	case screenIssue:
+		f, ref := m.src.Check, github.IssueRef{Repo: s.issue.Repo, Number: s.issue.Number}
+		if f == nil {
+			m.setStatus("recheck is not available", true)
+			return nil
+		}
+		fetch = func() (any, error) { return f(ctx, ref) }
+	case screenRules:
+		f := m.src.Rules
+		if f == nil {
+			return nil
+		}
+		fetch = func() (any, error) { return f(ctx, repo) }
+	case screenHealth:
+		f := m.src.Health
+		if f == nil {
+			return nil
+		}
+		fetch = func() (any, error) { return f(ctx, repo) }
+	default:
+		return nil
+	}
+	wasBusy := m.busy()
+	m.screenSeq++
+	s.seq = m.screenSeq
+	s.load.loading, s.load.err = true, nil
+	seq := s.seq
+	return m.withSpinner(func() tea.Msg {
+		v, err := fetch()
+		return screenLoaded{id: id, seq: seq, repo: repo, val: v, err: err}
+	}, wasBusy)
+}
+
+func (m *model) onScreenLoaded(msg screenLoaded) {
+	var s *screen
+	for _, c := range m.stack {
+		if c.id == msg.id {
+			s = c
+		}
+	}
+	if msg.err == nil { // a finished report is worth keeping even if its view is gone
+		switch v := msg.val.(type) {
+		case rules.Report:
+			m.rulesCache[msg.repo] = v
+		case health.Report:
+			m.healthCache[msg.repo] = v
+		}
+	}
+	if s == nil || s.seq != msg.seq {
+		return // popped, or a newer load of this view is in flight
+	}
+	s.load.loading = false
+	if msg.err != nil {
+		s.load.err = msg.err
+		if s.kind == screenIssue {
+			m.setStatus("recheck failed: "+msg.err.Error(), true)
+		}
+		return
+	}
+	s.load.loaded, s.load.err = true, nil
+	switch v := msg.val.(type) {
+	case check.Report:
+		s.issue = v
+	case rules.Report:
+		s.rules = v
+	case health.Report:
+		s.health = v
+	}
+}
+
+// content renders what a view shows; the viewport scrolls it.
+func (m *model) content(s *screen) string {
+	inner := m.width - 4 // two cells of padding on each side
+	var lines []string
+	switch s.kind {
+	case screenPR:
+		lines = m.prLines(s.pr, inner)
+	case screenIssue:
+		lines = m.issueLines(s.issue, inner)
+	case screenRules:
+		lines = m.repoLines("Rules", s, inner, m.rulesLines)
+	case screenHealth:
+		lines = m.repoLines("Health", s, inner, m.healthLines)
+	}
+	return lipgloss.NewStyle().Padding(0, 2).Width(m.width).Render(strings.Join(lines, "\n"))
+}
+
+const labelWidth = 12
+
+// hang renders a label column with its text wrapped beside it.
+func (m *model) hang(label, text string, inner int) string {
+	return lipgloss.JoinHorizontal(lipgloss.Top,
+		m.th.label.Render(fit(label, labelWidth))+" ",
+		lipgloss.NewStyle().Width(max(inner-labelWidth-1, 10)).Render(text))
+}
+
+// indented renders s wrapped, with every line indented by two cells.
+func (m *model) indented(s string, inner int) string {
+	return lipgloss.JoinHorizontal(lipgloss.Top, "  ", lipgloss.NewStyle().Width(max(inner-2, 10)).Render(s))
+}
+
+// noteLine renders one wrapped, muted note.
+func (m *model) noteLine(n string, inner int) string {
+	return lipgloss.NewStyle().Width(inner).Render(m.th.muted.Render("note: " + n))
+}
+
+func (m *model) crumb(parts ...string) string {
+	return m.th.muted.Render(strings.Join(parts, " › "))
+}
+
+func (m *model) heading(s string) string { return m.th.title.Render(s) }
+
+func (m *model) prLines(p mine.PR, inner int) []string {
+	now := m.src.Now()
+	_, sideStyle := sideLabel(p.Status.On, &m.th)
+	lines := []string{
+		m.crumb("My PRs", ref(p.Repo, p.Number)),
+		"",
+		lipgloss.NewStyle().Bold(true).Width(inner).Render(textfmt.OneLine(p.Title)),
+		"",
+		m.hang("URL", p.URL, inner),
+		m.hang("Side", sideStyle.Render(sideSentence(p.Status.On)), inner),
+		m.hang("Reason", p.Status.Reason, inner),
+	}
+	if !p.Status.Since.IsZero() {
+		lines = append(lines, m.hang("Waiting", fmt.Sprintf("%s (since %s)", textfmt.Age(now, p.Status.Since), p.Status.Since.Format("2006-01-02")), inner))
+	}
+	if p.Status.Nudge {
+		days := int(mine.NudgeAfter.Hours() / 24)
+		lines = append(lines, "", lipgloss.NewStyle().Width(inner).Render(m.th.nudge.Render(fmt.Sprintf(
+			"A polite ping is due: this has waited %d+ days on others. Leave a short, friendly comment asking if anything blocks the review.", days))))
+	}
+	return lines
+}
+
+// issueLines is the check report: verdict and advice, facts, claims, linked PRs
+// and the last comments.
+func (m *model) issueLines(r check.Report, inner int) []string {
+	now := m.src.Now()
+	labels := "-"
+	if len(r.Labels) > 0 {
+		labels = strings.Join(r.Labels, ", ")
+	}
+	lines := []string{
+		m.crumb("Find", ref(r.Repo, r.Number)),
+		"",
+		lipgloss.NewStyle().Bold(true).Width(inner).Render(textfmt.OneLine(r.Title)),
+		"",
+		m.hang("URL", r.URL, inner),
+		m.hang("Verdict", verdictStyle(r.Verdict, &m.th).Render(string(r.Verdict)), inner),
+		m.hang("Advice", r.Advice, inner),
+		m.hang("Labels", labels, inner),
+		m.hang("Author", "@"+r.Author, inner),
+		m.hang("Created", fmt.Sprintf("%s (%s)", r.Created.Format("2006-01-02"), textfmt.Ago(now, r.Created)), inner),
+		m.hang("Last active", textfmt.Ago(now, r.LastActivity), inner),
+		"",
+		m.heading(fmt.Sprintf("Claims (%d)", len(r.Claims))),
+	}
+	if len(r.Claims) == 0 {
+		lines = append(lines, m.th.muted.Render("  none"))
+	}
+	for _, c := range r.Claims {
+		s := fmt.Sprintf("@%s via %s, since %s, last active %s", c.User, c.Via, c.Since.Format("2006-01-02"), textfmt.Ago(now, c.LastActivity))
+		if c.Stale {
+			s += "  " + m.th.unknown.Render("STALE")
+		}
+		lines = append(lines, m.indented(s, inner))
+	}
+	lines = append(lines, "", m.heading(fmt.Sprintf("Linked PRs (%d)", len(r.LinkedPRs))))
+	if len(r.LinkedPRs) == 0 {
+		lines = append(lines, m.th.muted.Render("  none"))
+	}
+	for _, pr := range r.LinkedPRs {
+		s := fmt.Sprintf("#%d %s @%s, %s: %s", pr.Number, pr.State, pr.Author, textfmt.Ago(now, pr.Updated), textfmt.OneLine(pr.Title))
+		lines = append(lines, m.indented(s, inner))
+	}
+	if len(r.RecentComments) > 0 {
+		lines = append(lines, "", m.heading("Recent comments"))
+	}
+	for _, c := range r.RecentComments {
+		body := textfmt.OneLine(c.Body)
+		if rs := []rune(body); len(rs) > maxCommentRunes {
+			body = string(rs[:maxCommentRunes-1]) + "…"
+		}
+		s := fmt.Sprintf("%s @%s: %s", c.CreatedAt.Format("2006-01-02"), c.User.Login, body)
+		lines = append(lines, m.indented(s, inner))
+	}
+	return lines
+}
+
+const maxCommentRunes = 300
+
+// repoLines wraps a repo view's body with its breadcrumb, and shows the
+// loading or error message until the report is there.
+func (m *model) repoLines(title string, s *screen, inner int, body func(*screen, int) []string) []string {
+	lines := []string{m.crumb(title, s.repo), ""}
+	switch {
+	case s.load.err != nil:
+		return append(lines,
+			lipgloss.NewStyle().Width(inner).Render(m.th.err.Render("Could not load: "+s.load.err.Error())),
+			"", m.th.muted.Render("press R to retry"))
+	case !s.load.loaded:
+		return append(lines, m.spin.View()+" Loading "+strings.ToLower(title)+" for "+s.repo+"…")
+	}
+	return append(lines, body(s, inner)...)
+}
+
+func (m *model) rulesLines(s *screen, inner int) []string {
+	rep := s.rules
+	var lines []string
+	if rep.Contributing != "" {
+		lines = append(lines, "Read first: "+rep.Contributing, "")
+	}
+	if len(rep.Rules) == 0 {
+		lines = append(lines, "No contribution rules detected. Read the README and recent merged PRs.")
+	}
+	idW := 0
+	for _, r := range rep.Rules {
+		idW = max(idW, len(r.ID))
+	}
+	for _, sec := range []struct{ title, level string }{{"REQUIRED", rules.Required}, {"LIKELY", rules.Likely}} {
+		first := true
+		for _, r := range rep.Rules {
+			if r.Level != sec.level {
+				continue
+			}
+			if first {
+				lines = append(lines, m.heading(sec.title))
+				first = false
+			}
+			text := lipgloss.NewStyle().Width(max(inner-2-idW-2, 10)).Render(
+				r.Summary + "\n" + m.th.muted.Render("do: ") + r.Do + "\n" + m.th.muted.Render("evidence: ") + strings.Join(r.Evidence, "; "))
+			lines = append(lines, lipgloss.JoinHorizontal(lipgloss.Top, "  "+m.th.accent.Render(fit(r.ID, idW))+"  ", text), "")
+		}
+	}
+	for _, n := range rep.Notes {
+		lines = append(lines, m.noteLine(n, inner))
+	}
+	return lines
+}
+
+func (m *model) healthLines(s *screen, inner int) []string {
+	r, now := s.health, m.src.Now()
+	scoreStyle := m.th.err
+	switch {
+	case r.Score >= 70:
+		scoreStyle = m.th.ok
+	case r.Score >= 40:
+		scoreStyle = m.th.unknown
+	}
+	release := "-"
+	if r.LastRelease != "" {
+		release = fmt.Sprintf("%s (%s)", r.LastRelease, textfmt.Ago(now, r.LastReleaseAt))
+	}
+	license := r.License
+	if license == "" {
+		license = "-"
+	}
+	lines := []string{
+		m.hang("Score", scoreStyle.Render(fmt.Sprintf("%d / 100", r.Score)), inner),
+		m.hang("Stars", textfmt.Compact(r.Stars), inner),
+		m.hang("License", license, inner),
+		m.hang("Last push", textfmt.Ago(now, r.LastPush), inner),
+		m.hang("Release", release, inner),
+	}
+	if r.Archived {
+		lines = append(lines, m.hang("Archived", m.th.err.Render("yes"), inner))
+	}
+	lines = append(lines, "", m.heading(fmt.Sprintf("Outside contributors, last %d days", r.WindowDays)),
+		m.hang("Authors", fmt.Sprint(r.OutsideAuthors), inner),
+		m.hang("Accepted", textfmt.Pct(r.OutsideAcceptance), inner),
+		m.hang("1st reply", textfmt.Days(r.MedianFirstReply), inner),
+		m.hang("Merge time", textfmt.Days(r.MedianMergeDays), inner),
+		m.hang("Merged PRs", fmt.Sprint(r.MergedPRs), inner),
+		m.hang("Easy issues", fmt.Sprint(r.EasyIssues), inner),
+	)
+	for _, n := range r.Notes {
+		if len(lines) > 0 && !strings.HasPrefix(lines[len(lines)-1], "note") {
+			lines = append(lines, "")
+		}
+		lines = append(lines, m.noteLine(n, inner))
+	}
+	return lines
+}
+
+// verdictStyle colours a verdict: green when it is free, yellow when it needs a closer look.
+func verdictStyle(v check.Verdict, th *theme) lipgloss.Style {
+	switch v {
+	case check.Free:
+		return th.ok.Bold(true)
+	case check.StaleClaim, check.MaybeFixed, check.Tracking:
+		return th.unknown.Bold(true)
+	}
+	return th.err.Bold(true)
+}

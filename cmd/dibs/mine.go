@@ -100,7 +100,7 @@ func printMine(w io.Writer, rep mine.Report, now time.Time) {
 		row(p, last)
 	}
 	for _, r := range rep.ReviewRequested {
-		fmt.Fprintf(tw, "  %s#%d\t%s\tby @%s\tupdated %s\n", r.Repo, r.Number, mineTitle(r.Title), r.Author, ago(now, r.Updated))
+		fmt.Fprintf(tw, "  %s#%d\t%s\tby @%s\tupdated %s\n", r.Repo, r.Number, mineTitle(r.Title), r.Author, textfmt.Ago(now, r.Updated))
 	}
 	for _, p := range unknown {
 		row(p, "")

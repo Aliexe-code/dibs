@@ -9,7 +9,14 @@ import (
 	"sync"
 	"time"
 
+	tea "charm.land/bubbletea/v2"
+
+	"github.com/Aliexe-code/dibs/internal/check"
+	"github.com/Aliexe-code/dibs/internal/find"
+	"github.com/Aliexe-code/dibs/internal/github"
+	"github.com/Aliexe-code/dibs/internal/health"
 	"github.com/Aliexe-code/dibs/internal/mine"
+	"github.com/Aliexe-code/dibs/internal/rules"
 )
 
 // fakes records every call the UI makes through Sources.
@@ -20,6 +27,86 @@ type fakes struct {
 	mineFn    func(call int) (mine.Report, error) // nil: sampleReport
 	opened    []string
 	openErr   error
+
+	// Slice 2. Nil fns return the sample reports; the *Calls slices record every call.
+	findCalls   int
+	checkCalls  []github.IssueRef
+	rulesCalls  []string
+	healthCalls []string
+	findFn      func(call int) (find.Result, error)
+	checkFn     func(call int, ref github.IssueRef) (check.Report, error)
+	rulesFn     func(call int, repo string) (rules.Report, error)
+	healthFn    func(call int, repo string) (health.Report, error)
+}
+
+// all is sources() with Find, Check, Rules and Health wired as well.
+func (f *fakes) all() Sources {
+	src := f.sources()
+	src.Find = func(context.Context) (find.Result, error) {
+		f.mu.Lock()
+		f.findCalls++
+		call, fn := f.findCalls, f.findFn
+		f.mu.Unlock()
+		if fn != nil {
+			return fn(call)
+		}
+		return sampleFind(), nil
+	}
+	src.Check = func(_ context.Context, ref github.IssueRef) (check.Report, error) {
+		f.mu.Lock()
+		f.checkCalls = append(f.checkCalls, ref)
+		call, fn := len(f.checkCalls), f.checkFn
+		f.mu.Unlock()
+		if fn != nil {
+			return fn(call, ref)
+		}
+		return sampleIssue(), nil
+	}
+	src.Rules = func(_ context.Context, repo string) (rules.Report, error) {
+		f.mu.Lock()
+		f.rulesCalls = append(f.rulesCalls, repo)
+		call, fn := len(f.rulesCalls), f.rulesFn
+		f.mu.Unlock()
+		if fn != nil {
+			return fn(call, repo)
+		}
+		return sampleRules(repo), nil
+	}
+	src.Health = func(_ context.Context, repo string) (health.Report, error) {
+		f.mu.Lock()
+		f.healthCalls = append(f.healthCalls, repo)
+		call, fn := len(f.healthCalls), f.healthFn
+		f.mu.Unlock()
+		if fn != nil {
+			return fn(call, repo)
+		}
+		return sampleHealth(repo), nil
+	}
+	return src
+}
+
+func (f *fakes) rulesRepos() []string {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return append([]string(nil), f.rulesCalls...)
+}
+
+func (f *fakes) healthRepos() []string {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return append([]string(nil), f.healthCalls...)
+}
+
+func (f *fakes) numFind() int {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return f.findCalls
+}
+
+func (f *fakes) checks() []github.IssueRef {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return append([]github.IssueRef(nil), f.checkCalls...)
 }
 
 func (f *fakes) sources() Sources {
@@ -138,4 +225,68 @@ func layoutReport() mine.Report {
 			{Repo: "etcd-io/bbolt", Number: 12, Title: "a very old review", URL: "https://github.com/etcd-io/bbolt/pull/12", Author: "erin", Updated: ago(146)},
 		},
 	}
+}
+
+func sampleFind() find.Result {
+	const day = 24 * time.Hour
+	cand := func(repo string, n int, title string, v check.Verdict, days, comments int) check.Report {
+		return check.Report{
+			Repo: repo, Number: n, Title: title, URL: fmt.Sprintf("https://github.com/%s/issues/%d", repo, n),
+			State: "open", Author: "maintainer", Labels: []string{"good first issue", "help wanted"}, Comments: comments,
+			Created: fixedNow.Add(-time.Duration(days+20) * day), LastActivity: fixedNow.Add(-time.Duration(days) * day),
+			Verdict: v, Advice: "Reproduce it, then comment with the root cause and your proposed fix.",
+		}
+	}
+	first := cand("etcd-io/bbolt", 1400, "db: Open accepts a file truncated below meta.Pgid, then faults on the first page access", check.StaleClaim, 1, 3)
+	first.Claims = []check.Claim{
+		{User: "alice", Via: "comment", Since: fixedNow.Add(-40 * 24 * time.Hour), LastActivity: fixedNow.Add(-30 * 24 * time.Hour), Stale: true},
+	}
+	first.LinkedPRs = []check.LinkedPR{
+		{Number: 1401, Title: "db: reject truncated files", State: "closed", Author: "alice", Updated: fixedNow.Add(-20 * 24 * time.Hour)},
+	}
+	first.RecentComments = []github.Comment{
+		{User: github.User{Login: "alice"}, Body: "I'll take this one.", CreatedAt: fixedNow.Add(-40 * 24 * time.Hour)},
+		{User: github.User{Login: "maintainer"}, Body: "Sure, go ahead.\n\nPlease add a test.", CreatedAt: fixedNow.Add(-39 * 24 * time.Hour)},
+		{User: github.User{Login: "alice"}, Body: "Sorry, I no longer have time for this.", CreatedAt: fixedNow.Add(-30 * 24 * time.Hour)},
+	}
+	return find.Result{
+		Candidates: []check.Report{
+			first,
+			cand("etcd-io/etcd", 19001, "server: lease renewal can race with revoke", check.StaleClaim, 13, 1),
+			cand("kubernetes/kubernetes", 99999, "kubelet: stop leaking a goroutine in the pod worker", check.Free, 146, 120),
+		},
+		Scanned: 42, Kept: 3, Errors: 1,
+		Rejected: map[check.Verdict]int{check.HasOpenPR: 20, check.Claimed: 15, check.Tracking: 3},
+	}
+}
+
+// sampleIssue is the full check report of the first Find candidate.
+func sampleIssue() check.Report { return sampleFind().Candidates[0] }
+
+func sampleRules(repo string) rules.Report {
+	return rules.Report{
+		Repo: repo, Contributing: "CONTRIBUTING.md",
+		Rules: []rules.Rule{
+			{ID: "dco", Level: rules.Required, Summary: "Every commit must be signed off (DCO)", Do: "commit with git commit -s", Evidence: []string{"DCO check on 10 of 10 merged PRs", "CONTRIBUTING.md mentions Signed-off-by"}},
+			{ID: "ci-checks", Level: rules.Required, Summary: "CI must pass before merge", Do: "run make test locally", Evidence: []string{"required check: build"}},
+			{ID: "conventional", Level: rules.Likely, Summary: "Commit titles use a conventional prefix", Do: "start the title with fix:, feat: or docs:", Evidence: []string{"8 of 10 recent commits"}},
+		},
+		Notes: []string{"sampled 10 merged PRs"},
+	}
+}
+
+func sampleHealth(repo string) health.Report {
+	return health.Report{
+		Repo: repo, Stars: 9900, License: "MIT", LastPush: fixedNow.Add(-2 * time.Hour),
+		LastRelease: "v1.5.1", LastReleaseAt: fixedNow.Add(-9 * 24 * time.Hour), WindowDays: 90,
+		MergedPRs: 56, OutsideMerged: 12, OutsideAuthors: 12, OutsideAcceptance: 0.84,
+		MedianMergeDays: 1.6, MedianFirstReply: 0.8, EasyIssues: 3, Score: 87,
+		Notes: []string{"outside PRs are counted from author association"},
+	}
+}
+
+// mineLoadedFor is the message that delivers sampleReport for the model's newest Mine load.
+func mineLoadedFor(m *model) tea.Msg {
+	m.loadMine() // starts a load; its command is not run, the message is built by hand
+	return mineLoaded{seq: m.seq, rep: sampleReport()}
 }

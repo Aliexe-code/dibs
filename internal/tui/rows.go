@@ -13,6 +13,7 @@ import (
 	"charm.land/lipgloss/v2"
 	"github.com/charmbracelet/x/ansi"
 
+	"github.com/Aliexe-code/dibs/internal/check"
 	"github.com/Aliexe-code/dibs/internal/mine"
 	"github.com/Aliexe-code/dibs/internal/textfmt"
 )
@@ -46,6 +47,21 @@ func groupPRs(prs []mine.PR) []mine.PR {
 		}
 	}
 	return append(append(onYou, waiting...), unknown...)
+}
+
+// issueItem is one row of Find.
+type issueItem struct{ c check.Report }
+
+func (i issueItem) FilterValue() string {
+	return fmt.Sprintf("%s#%d %s %s %s", i.c.Repo, i.c.Number, i.c.Title, i.c.Verdict, strings.Join(i.c.Labels, " "))
+}
+
+func issueItems(cs []check.Report) []list.Item {
+	items := make([]list.Item, 0, len(cs))
+	for _, c := range cs {
+		items = append(items, issueItem{c})
+	}
+	return items
 }
 
 func prItems(prs []mine.PR) []list.Item {
@@ -85,6 +101,9 @@ type rowDelegate struct {
 	reasonW int  // widest reason in the list
 	byW     int  // widest "by @author" in the list, capped at maxByCol
 	ageW    int  // widest age of a PR
+	issAgeW int  // widest last-activity age of a Find row
+	verdW   int  // widest verdict of a Find row
+	cmtW    int  // widest comment count of a Find row
 	updW    int  // widest age of a review request
 	pings   bool // some row is due a ping, so the ping column is worth its space
 }
@@ -101,6 +120,11 @@ func newRowDelegate(th *theme, now func() time.Time, items []list.Item) *rowDele
 			if !v.pr.Status.Since.IsZero() {
 				d.ageW = max(d.ageW, len(textfmt.Age(now(), v.pr.Status.Since)))
 			}
+		case issueItem:
+			d.repoW = max(d.repoW, ansi.StringWidth(ref(v.c.Repo, v.c.Number)))
+			d.verdW = max(d.verdW, len(v.c.Verdict))
+			d.issAgeW = max(d.issAgeW, len(textfmt.Age(now(), v.c.LastActivity)))
+			d.cmtW = max(d.cmtW, len(commentsText(v.c.Comments)))
 		case reviewItem:
 			d.repoW = max(d.repoW, ansi.StringWidth(ref(v.r.Repo, v.r.Number)))
 			d.byW = max(d.byW, ansi.StringWidth("by @"+v.r.Author))
@@ -183,6 +207,39 @@ func (d *rowDelegate) Render(w io.Writer, m list.Model, index int, item list.Ite
 		}
 		fmt.Fprint(w, strings.TrimRight(strings.Join(cells, gap), " "))
 
+	case issueItem:
+		c := v.c
+		// VERDICT repo#n age comments, then TITLE with what is left; the title is
+		// hidden below minTitleCol, then the comment count goes, then the repo shrinks.
+		repoW, cmtW := d.repoW, d.cmtW
+		fixed := func() int {
+			n := markerWidth + d.verdW + colGap + repoW + colGap + d.issAgeW
+			if cmtW > 0 {
+				n += colGap + cmtW
+			}
+			return n
+		}
+		left := width - fixed()
+		titleW := 0
+		if left >= colGap+minTitleCol {
+			titleW = left - colGap
+		} else if left < 0 {
+			cmtW = 0
+			repoW -= min(max(-(width-fixed()), 0), max(repoW-minRepoCol, 0))
+		}
+		cells := []string{
+			marker + verdictStyle(c.Verdict, th).Render(fit(string(c.Verdict), d.verdW)),
+			th.muted.Render(fit(ref(c.Repo, c.Number), repoW)),
+			th.muted.Render(fitRight(textfmt.Age(d.now(), c.LastActivity), d.issAgeW)),
+		}
+		if cmtW > 0 {
+			cells = append(cells, th.muted.Render(fitRight(commentsText(c.Comments), cmtW)))
+		}
+		if titleW > 0 {
+			cells = append(cells, title(fit(textfmt.OneLine(c.Title), titleW)))
+		}
+		fmt.Fprint(w, strings.TrimRight(strings.Join(cells, gap), " "))
+
 	case reviewItem:
 		r := v.r
 		by := "by @" + r.Author
@@ -203,6 +260,13 @@ func (d *rowDelegate) Render(w io.Writer, m list.Model, index int, item list.Ite
 		cells = append(cells, th.muted.Render("updated "+fitRight(textfmt.Age(d.now(), r.Updated), d.updW)))
 		fmt.Fprint(w, strings.Join(cells, gap))
 	}
+}
+
+func commentsText(n int) string {
+	if n == 1 {
+		return "1 comment"
+	}
+	return fmt.Sprintf("%d comments", n)
 }
 
 // sideLabel is the SIDE column: who has the ball.
