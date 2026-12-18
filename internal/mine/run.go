@@ -29,6 +29,7 @@ type Options struct {
 	User     string       // GitHub login; empty means the authenticated user (Client.Me)
 	Limit    int          // max own PRs to inspect; <=0 means 50, capped at 100
 	Progress func(Report) // optional snapshots, from the search result through enrichment
+	Summary  bool         // skip activity history; intended for the fast TUI summary
 }
 
 // PR is one of your open pull requests and whose turn it is.
@@ -97,6 +98,9 @@ func Run(ctx context.Context, c *github.Client, opts Options, now time.Time) (Re
 	if res.TotalCount > limit {
 		rep.Notes = append(rep.Notes, fmt.Sprintf("showing %d of %d open PRs", limit, res.TotalCount))
 	}
+	if opts.Summary {
+		rep.Notes = append(rep.Notes, "fast summary: activity history is deferred")
+	}
 
 	prs := make([]PR, len(items))
 	for i, it := range items {
@@ -117,7 +121,7 @@ func Run(ctx context.Context, c *github.Client, opts Options, now time.Time) (Re
 	failed := make([]bool, len(items))
 	var progressMu sync.Mutex
 	par.ForEach(len(items), concurrency, func(i int) {
-		pr, err := inspect(ctx, c, items[i], now, gate)
+		pr, err := inspect(ctx, c, items[i], now, gate, opts.Summary)
 		if err != nil {
 			failed[i] = true
 			pr.Status = Status{On: OnUnknown, Reason: "lookup failed: " + err.Error()}
@@ -220,14 +224,14 @@ func reviewRequests(ctx context.Context, c *github.Client, user string, gate cha
 
 // inspect gathers the facts for one PR and classifies it. On error the
 // returned PR still carries its identity so the caller can report it.
-func inspect(ctx context.Context, c *github.Client, it github.Issue, now time.Time, gate chan struct{}) (PR, error) {
+func inspect(ctx context.Context, c *github.Client, it github.Issue, now time.Time, gate chan struct{}, summary bool) (PR, error) {
 	pr := PR{Number: it.Number, Title: it.Title, URL: it.HTMLURL, Updated: it.UpdatedAt}
 	repo, err := it.Repo()
 	if err != nil {
 		return pr, err
 	}
 	pr.Repo = repo
-	facts, err := gather(ctx, c, repo, it, gate)
+	facts, err := gather(ctx, c, repo, it, gate, summary)
 	if err != nil {
 		return pr, err
 	}
@@ -235,8 +239,41 @@ func inspect(ctx context.Context, c *github.Client, it github.Issue, now time.Ti
 	return pr, nil
 }
 
-// gather fetches everything Classify needs for one PR, sequentially.
-func gather(ctx context.Context, c *github.Client, repo string, it github.Issue, gate chan struct{}) (Facts, error) {
+// gatherSummary completes f with only the decisive facts: reviews and checks.
+// It skips comments, inline review comments and commits, so Activity stays
+// empty and the classification can miss a newer reply; it is the TUI's fast path.
+func gatherSummary(ctx context.Context, c *github.Client, repo string, number int, sha string, f Facts, gate chan struct{}) (Facts, error) {
+	var reviews []github.Review
+	var runs, statuses []github.CheckState
+	var errs [3]error
+	par.ForEach(3, 3, func(i int) {
+		switch i {
+		case 0:
+			reviews, errs[i] = gated(ctx, gate, func() ([]github.Review, error) { return c.Reviews(ctx, repo, number) })
+		case 1:
+			runs, errs[i] = gated(ctx, gate, func() ([]github.CheckState, error) { return c.CheckRunStates(ctx, repo, sha) })
+		case 2:
+			statuses, errs[i] = gated(ctx, gate, func() ([]github.CheckState, error) { return c.StatusStates(ctx, repo, sha) })
+		}
+	})
+	for _, err := range errs {
+		if err != nil {
+			return Facts{}, err
+		}
+	}
+	f.Reviews = reviews
+	for _, s := range append(runs, statuses...) {
+		if strings.EqualFold(s.Name, "tide") {
+			continue
+		}
+		f.Checks = append(f.Checks, s)
+	}
+	return f, nil
+}
+
+// gather fetches everything Classify needs for one PR. With summary it fetches
+// only the PR, its reviews and its checks (see gatherSummary).
+func gather(ctx context.Context, c *github.Client, repo string, it github.Issue, gate chan struct{}, summary bool) (Facts, error) {
 	pr, err := gated(ctx, gate, func() (github.PullRequest, error) { return c.PullRequest(ctx, repo, it.Number) })
 	if err != nil {
 		return Facts{}, err
@@ -252,6 +289,9 @@ func gather(ctx context.Context, c *github.Client, repo string, it github.Issue,
 	owner, _, _ := strings.Cut(repo, "/")
 	for _, t := range pr.RequestedTeams {
 		f.RequestedReviewers = append(f.RequestedReviewers, "@"+owner+"/"+t.Slug)
+	}
+	if summary {
+		return gatherSummary(ctx, c, repo, it.Number, pr.Head.SHA, f, gate)
 	}
 
 	var reviews []github.Review

@@ -11,6 +11,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"reflect"
+	"slices"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -596,5 +597,34 @@ func TestRunSkipsTideStatus(t *testing.T) {
 	f.own = []github.Issue{f.serve("o/r", 1, d)}
 	if got := run(t, f, Options{User: "alice"}).Mine[0].Status; got.On != OnMaintainers {
 		t.Errorf("status = %+v, want tide ignored", got)
+	}
+}
+
+func TestRunSummarySkipsActivityHistory(t *testing.T) {
+	d := newPR(5)
+	d.runs = []map[string]any{{"name": "build", "status": "completed", "conclusion": "success"}}
+	d.statuses = []map[string]any{{"context": "tide", "state": "error"}}
+	d.reviews = []github.Review{{User: user("bob"), State: "APPROVED", SubmittedAt: ago(8)}}
+	f := &fakeGitHub{}
+	f.own = []github.Issue{f.serve("o/r", 5, d)}
+	rep := run(t, f, Options{User: "alice", Summary: true})
+	for _, p := range f.paths {
+		for _, skipped := range []string{"/comments", "/commits"} {
+			if strings.HasSuffix(p, skipped) {
+				t.Errorf("summary mode fetched %s", p)
+			}
+		}
+	}
+	if got := rep.Mine[0].Status; got.On != "maintainers" {
+		t.Errorf("status = %+v, want an approved PR waiting on maintainers", got)
+	}
+	if !slices.Contains(rep.Notes, "fast summary: activity history is deferred") {
+		t.Errorf("notes = %v, want the summary note", rep.Notes)
+	}
+	full := &fakeGitHub{}
+	full.own = []github.Issue{full.serve("o/r", 5, newPR(5))}
+	run(t, full, Options{User: "alice"})
+	if f.requests() >= full.requests() {
+		t.Errorf("summary sent %d requests, full sent %d; summary must send fewer", f.requests(), full.requests())
 	}
 }
