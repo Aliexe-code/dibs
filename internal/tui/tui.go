@@ -1408,7 +1408,7 @@ func (m *model) layout() {
 	}
 	m.bodyH = max(m.height-headerHeight-strings.Count(m.footer(), "\n")-1, 1)
 	for _, l := range []*list.Model{&m.mineList, &m.findList, &m.reviewList, &m.watchList} {
-		l.SetSize(m.width, m.bodyH)
+		l.SetSize(m.width, max(m.bodyH-1, 1)) // one line for the column header
 	}
 	if s := m.top(); s != nil {
 		s.vp.SetWidth(m.width)

@@ -275,12 +275,28 @@ func fold(res *Result, want map[check.Verdict]bool, issues []github.Issue, outs 
 	return skipped
 }
 
-// sortCandidates orders reports FREE first, then by recent activity, and cuts them to limit.
-func sortCandidates(cands []check.Report, limit int) []check.Report {
-	sort.Slice(cands, func(i, j int) bool {
+// NewFor is how long after it was opened an issue counts as new. A week is
+// long enough to see an issue before someone claims it, and short enough that
+// "new" still means "nobody has had time to take it".
+const NewFor = 7 * 24 * time.Hour
+
+// IsNew reports whether r was opened less than NewFor before now.
+func IsNew(r check.Report, now time.Time) bool {
+	return !r.Created.IsZero() && now.Sub(r.Created) < NewFor
+}
+
+// Rank orders reports the way dibs shows them, in the CLI and the TUI alike:
+// FREE first, then STALE-CLAIM, then anything else; inside a verdict the most
+// recently opened issue first, because a fresh issue is the one most likely
+// still free. Ties go to the most recent activity, then repo and number.
+func Rank(cands []check.Report) {
+	sort.SliceStable(cands, func(i, j int) bool {
 		a, b := cands[i], cands[j]
 		if ra, rb := verdictRank(a.Verdict), verdictRank(b.Verdict); ra != rb {
 			return ra < rb
+		}
+		if !a.Created.Equal(b.Created) {
+			return a.Created.After(b.Created)
 		}
 		if !a.LastActivity.Equal(b.LastActivity) {
 			return a.LastActivity.After(b.LastActivity)
@@ -290,6 +306,11 @@ func sortCandidates(cands []check.Report, limit int) []check.Report {
 		}
 		return a.Number < b.Number
 	})
+}
+
+// sortCandidates ranks reports (see Rank) and cuts them to limit.
+func sortCandidates(cands []check.Report, limit int) []check.Report {
+	Rank(cands)
 	if limit <= 0 {
 		limit = 20
 	}

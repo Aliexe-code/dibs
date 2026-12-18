@@ -1,0 +1,20 @@
+ dibs · alice · org:etcd-io --label "good first issue"
+  1 My PRs · 2 Find · 3 Review requests · 4 Watch
+
+  VERDICT      ISSUE                          OPENED  TITLE
+▸ FREE         etcd-io/bbolt#1402           new   5h  db: document the …
+  FREE         etcd-io/raft#88              new   6d  tracker: add a pr…
+  FREE         etcd-io/bbolt#1300                20d  cmd: print page s…
+  FREE         kubernetes/kubernetes#99999      146d  kubelet: stop lea…
+  STALE-CLAIM  etcd-io/etcd#19001           new   3d  server: lease ren…
+
+
+
+
+
+
+
+
+
+ scanned 30 issues · kept 5 · dropped: CLAIMED 25 · errors 0
+s search • enter details • o open • g go to • r rules • / filter …

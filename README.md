@@ -165,11 +165,20 @@ fresh claim, a merged fix, or that are tracking issues are hidden, using the sam
 
 ```console
 $ dibs find etcd-io/bbolt etcd-io --label "help wanted" --label "good first issue" --days 60 --limit 15
-VERDICT      ISSUE             ACTIVE   COMMENTS  TITLE
-FREE         etcd-io/bbolt#42  3d ago   0         db: Open accepts a file truncated below meta.Pgid
+VERDICT      ISSUE               OPENED      ACTIVE   COMMENTS  TITLE
+FREE         etcd-io/bbolt#42    2d ago new  2d ago   0         db: Open accepts a file truncated below meta.Pgid
   https://github.com/etcd-io/bbolt/issues/42
+FREE         etcd-io/etcd#19310  40d ago     3d ago   4         clientv3: document the retry interceptor
+  https://github.com/etcd-io/etcd/issues/19310
 scanned 23 issues · kept 5 · dropped: HAS-OPEN-PR 9, CLAIMED 6, TRACKING 3 · errors 0
 ```
+
+The list puts the issues you are most likely to get first: `FREE` (no assignee, no claim
+comment, no open PR) before `STALE-CLAIM`, and inside each verdict the most recently **opened**
+issue first (ties go to the most recent activity, then repo and number). `OPENED` is how long ago
+the issue was opened, and issues opened less than 7 days ago are marked `new`: a fresh issue is
+the one nobody has had time to claim. `ACTIVE` is the last comment or event, and `COMMENTS` the
+total comment count. The TUI's Find tab uses the same order and the same 7-day rule.
 
 Flags: `--label` (repeatable, OR-ed), `--text` (extra search terms), `--days N` (only issues
 updated in the last N days), `--limit N` (default 20), `--stale-days N` (default 21),
@@ -320,7 +329,8 @@ It needs a real terminal (stdin and stdout); otherwise it prints
    commits, so a reply newer than the last review can be missed. Opening a PR with `enter`
    reads that PR's full history and updates its status in the details and in the list
    (`R` there reads it again). `dibs mine` always reads the full history.
-2. **Find**: free issues, the same search as `dibs find`. Give it scopes and the same flags:
+2. **Find**: free issues, the same search and order as `dibs find`: `FREE` before
+   `STALE-CLAIM`, newest first, with issues opened in the last 7 days marked `new`. Give it scopes and the same flags:
    `dibs tui org:etcd-io --label "good first issue"`, or press `s` inside to type a search (see
    [Searching from the TUI](#searching-from-the-tui)). It loads the first time you open it, and
    `R` searches again. `enter` shows
@@ -343,15 +353,35 @@ health (`dibs health`). Both scroll, are cached for the session, and `R` fetches
 
 ```text
  dibs · alice · org:etcd-io --label "good first issue"
- 1 My PRs · 2 Find · 3 Review requests · 4 Watch
+  1 My PRs · 2 Find · 3 Review requests · 4 Watch
 
-▸ STALE-CLAIM  etcd-io/bbolt#1400             1d    3 comments  db: Open accepts a file truncated b…
-  STALE-CLAIM  etcd-io/etcd#19001            13d     1 comment  server: lease renewal can race with…
-  FREE         kubernetes/kubernetes#99999  146d  120 comments  kubelet: stop leaking a goroutine i…
+  VERDICT      ISSUE                          OPENED  ACTIVE  COMMENTS  TITLE
+▸ FREE         etcd-io/bbolt#1402           new   5h      5h         0  db: document the freelist s…
+  FREE         etcd-io/raft#88              new   6d      3d         2  tracker: add a progress test
+  FREE         etcd-io/bbolt#1300                20d      9d         1  cmd: print page stats as JS…
+  FREE         kubernetes/kubernetes#99999      146d      2d        12  kubelet: stop leaking a gor…
+  STALE-CLAIM  etcd-io/etcd#19001           new   3d      1d         4  server: lease renewal can r…
 
- scanned 42 issues · kept 3 · dropped: HAS-OPEN-PR 20, CLAIMED 15, TRACKING 3 · errors 1
-s search • enter details • o open • g go to • r rules • h health • R refresh • ? help …
+ scanned 30 issues · kept 5 · dropped: CLAIMED 25 · errors 0
+s search • enter details • o open • g go to • r rules • / filter • R refresh • ? help • q quit …
 ```
+
+Every list has a header row naming its columns; it stays in place while the list scrolls and
+lines up with the rows at any width. On a narrow terminal, columns give way to the title in a
+fixed order, and the header follows:
+
+| Tab | Columns | Dropped first when narrow |
+|---|---|---|
+| My PRs | `STATUS` (on you, waiting, unknown), `PR`, `REASON`, `SINCE`, `PING` (a nudge is due), `TITLE` | `TITLE`, then `REASON` and `PR` are cut |
+| Find | `VERDICT`, `ISSUE`, `OPENED` (with `new` under 7 days), `ACTIVE`, `COMMENTS`, `LABELS` (wide terminals), `TITLE` | `LABELS`, `COMMENTS`, `ACTIVE`, then `TITLE` |
+| Review requests | `PR`, `TITLE`, `AUTHOR`, `UPDATED` | `AUTHOR` |
+| Watch | `NEW` (not opened yet), `VERDICT`, `ISSUE`, `FOUND`, `TITLE` | `TITLE` |
+
+Find is ranked like `dibs find`: `FREE` first, then the newest issue. Colour adds to the text and
+never replaces it, and the palette has a light and a dark variant: verdicts are green (`FREE`),
+amber (`STALE-CLAIM`) or red, `new` and recent ages are teal while ages over 30 days are dimmed,
+repositories are blue, labels purple, and a comment count is dimmed at zero and amber from 10
+up (a long thread is worth reading before you claim the issue).
 
 | Key | Action |
 |---|---|

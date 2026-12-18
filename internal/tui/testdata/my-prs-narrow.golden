@@ -1,11 +1,11 @@
  dibs · alice
   1 My PRs · 2 Find · 3 Review requests · 4 Watch
 
-▸ ON YOU   etcd-io/bbolt#1366           CI faili…  2d
-  WAITING  prometheus/prometheus#15001  waiting …  9d  ping?
-  WAITING  grpc/grpc-go#8123            review r…  3d
-  UNKNOWN  kubernetes/kubernetes#99     could no…
-
+  STATUS   PR                         REASON    SINCE  PING
+▸ ON YOU   etcd-io/bbolt#1366         CI fail…     2d
+  WAITING  prometheus/prometheus#15…  waiting…     9d  ping?
+  WAITING  grpc/grpc-go#8123          review …     3d
+  UNKNOWN  kubernetes/kubernetes#99   could n…
 
 
 

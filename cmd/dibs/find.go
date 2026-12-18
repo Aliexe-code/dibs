@@ -156,11 +156,11 @@ func runFind(ctx context.Context, args []string, stdout, stderr io.Writer) error
 func printFind(w io.Writer, res find.Result, now time.Time) {
 	var buf bytes.Buffer
 	tw := tabwriter.NewWriter(&buf, 0, 0, 2, ' ', 0)
-	fmt.Fprintln(tw, "VERDICT\tISSUE\tACTIVE\tCOMMENTS\tTITLE")
+	fmt.Fprintln(tw, "VERDICT\tISSUE\tOPENED\tACTIVE\tCOMMENTS\tTITLE")
 	for _, cand := range res.Candidates {
-		fmt.Fprintf(tw, "%s\t%s#%d\t%s\t%d\t%s\n",
-			cand.Verdict, cand.Repo, cand.Number, textfmt.Ago(now, cand.LastActivity),
-			cand.Comments, flatTitle(cand.Title, 70))
+		fmt.Fprintf(tw, "%s\t%s#%d\t%s\t%s\t%d\t%s\n",
+			cand.Verdict, cand.Repo, cand.Number, openedText(now, cand),
+			textfmt.Ago(now, cand.LastActivity), cand.Comments, flatTitle(cand.Title, 70))
 	}
 	tw.Flush()
 	lines := strings.Split(strings.TrimRight(buf.String(), "\n"), "\n")
@@ -171,6 +171,19 @@ func printFind(w io.Writer, res find.Result, now time.Time) {
 	}
 	fmt.Fprintln(w, res.Summary())
 	printFailed(w, res.Failed)
+}
+
+// openedText is the OPENED column: how long ago the issue was opened, with
+// "new" after it when that was less than find.NewFor ago.
+func openedText(now time.Time, r check.Report) string {
+	if r.Created.IsZero() {
+		return "-"
+	}
+	s := textfmt.Ago(now, r.Created)
+	if find.IsNew(r, now) {
+		s += " new"
+	}
+	return s
 }
 
 // printFailed lists the issues whose details could not be fetched, one per
