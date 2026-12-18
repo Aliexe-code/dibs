@@ -300,7 +300,11 @@ func (m *model) body() string {
 		if m.tab == tabWatch {
 			return m.message("No search to watch yet. Press s to search or pick a saved search, for example:", "", "  "+m.th.accent.Render(exampleQuery))
 		}
-		return m.message("No search yet. Press s to search, for example:", "", "  "+m.th.accent.Render(exampleQuery))
+		lines := []string{"No search yet. Press s to search, for example:", "", "  " + m.th.accent.Render(exampleQuery), "", "  " + m.th.muted.Render("Save a search with S; press ? for all keys.")}
+		if m.opts.NoToken {
+			lines = append([]string{"No GitHub token found. Anonymous access is limited to 60 requests an hour.", "  Run gh auth login or set GITHUB_TOKEN.", ""}, lines...)
+		}
+		return m.message(lines...)
 	case stateError:
 		err := m.load.err
 		switch m.tab {

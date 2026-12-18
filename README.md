@@ -1,5 +1,7 @@
 # dibs
 
+Run `dibs` in a terminal to open the interactive TUI. Use the commands below for focused or scripted work.
+
 **Find open source issues that are actually free, and communities that welcome you.**
 
 Labeled "good first issues" in popular projects often have three people working on them already.
