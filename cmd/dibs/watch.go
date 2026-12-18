@@ -174,13 +174,13 @@ func defaultWatchStatePath(q find.Query) (string, error) {
 }
 
 // normalizedWatchQuery renders q canonically: scopes and labels sorted, then
-// the text, days, stale window and free-only flag.
+// the text, days and stale window. The free-only flag left the key in v0.9,
+// when FREE became the only verdict listed.
 func normalizedWatchQuery(q find.Query) string {
 	scopes := append([]string(nil), q.Scopes...)
 	sort.Strings(scopes)
 	labels := append([]string(nil), q.Labels...)
 	sort.Strings(labels)
-	freeOnly := len(q.Want) == 1 && q.Want[0] == check.Free
-	return fmt.Sprintf("scopes=%q labels=%q text=%q days=%d stale=%s free-only=%t",
-		scopes, labels, q.Text, q.Days, q.StaleAfter, freeOnly)
+	return fmt.Sprintf("scopes=%q labels=%q text=%q days=%d stale=%s",
+		scopes, labels, q.Text, q.Days, q.StaleAfter)
 }

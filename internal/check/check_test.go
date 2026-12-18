@@ -93,6 +93,11 @@ func comment(login, body string, at time.Time) github.Comment {
 	return github.Comment{User: user(login), Body: body, CreatedAt: at}
 }
 
+func commitRef(sha string, at time.Time) github.TimelineEvent {
+	return github.TimelineEvent{Event: "referenced", CreatedAt: at, CommitID: sha,
+		CommitURL: "https://github.com/o/r/commit/" + sha, Actor: &github.User{Login: "dev"}}
+}
+
 func TestEvaluateVerdicts(t *testing.T) {
 	open := github.Issue{Number: 7, Title: "Panic in Open", State: "open", User: user("reporter"), CreatedAt: daysAgo(60), UpdatedAt: daysAgo(1)}
 	closed := open
@@ -113,30 +118,93 @@ func TestEvaluateVerdicts(t *testing.T) {
 		{"closed wins over everything", closed, []github.TimelineEvent{prEvent(1, "open", false, "x", daysAgo(1))}, nil, Closed},
 		{"tracking issue with open PRs", tracking, []github.TimelineEvent{prEvent(1, "open", false, "x", daysAgo(1))}, nil, Tracking},
 		{"open PR", open, []github.TimelineEvent{prEvent(1, "open", false, "x", daysAgo(1))}, nil, HasOpenPR},
+		{"open PR beats a claim comment", open, []github.TimelineEvent{prEvent(1, "open", false, "bob", daysAgo(1))},
+			[]github.Comment{comment("bob", "I'll take this", daysAgo(3))}, HasOpenPR},
+		{"PR linked in the Development sidebar", open, []github.TimelineEvent{{Event: "connected", CreatedAt: daysAgo(2)}}, nil, HasOpenPR},
+		{"sidebar link removed again", open, []github.TimelineEvent{
+			{Event: "connected", CreatedAt: daysAgo(5)}, {Event: "disconnected", CreatedAt: daysAgo(2)},
+		}, nil, Free},
 		{"closed unmerged PR only", open, []github.TimelineEvent{prEvent(1, "closed", false, "x", daysAgo(10))}, nil, Free},
 		{"merged PR, issue still open", open, []github.TimelineEvent{prEvent(1, "closed", true, "x", daysAgo(3))}, nil, MaybeFixed},
-		{"fresh comment claim", open, nil, []github.Comment{comment("bob", "I'll take this", daysAgo(3))}, Claimed},
-		{"old comment claim", open, nil, []github.Comment{comment("bob", "I'll take this", daysAgo(40))}, StaleClaim},
-		{"old claim but claimer active again", open, nil, []github.Comment{
-			comment("bob", "I'll take this", daysAgo(40)),
-			comment("bob", "Still on it, found the root cause", daysAgo(2)),
-		}, Claimed},
-		{"bot claim ignored", open, nil, []github.Comment{{User: github.User{Login: "k8s-ci-robot", Type: "Bot"}, Body: "/assign", CreatedAt: daysAgo(1)}}, Free},
+		{"commit references the issue", open, []github.TimelineEvent{commitRef("abc123", daysAgo(4))}, nil, HasCommit},
+		{"old commit still counts", open, []github.TimelineEvent{commitRef("abc123", daysAgo(400))}, nil, HasCommit},
+		{"referenced without a commit is not work", open, []github.TimelineEvent{{Event: "referenced", CreatedAt: daysAgo(4)}}, nil, Free},
+		{"mentioned in another issue is not work", open, []github.TimelineEvent{{Event: "mentioned", CreatedAt: daysAgo(4)}}, nil, Free},
 		{"recently assigned", assigned, []github.TimelineEvent{{Event: "assigned", CreatedAt: daysAgo(2), Assignee: &github.User{Login: "alice"}}}, nil, Claimed},
-		{"assigned long ago, silent", assigned, []github.TimelineEvent{{Event: "assigned", CreatedAt: daysAgo(90), Assignee: &github.User{Login: "alice"}}}, nil, StaleClaim},
-		{"one fresh claim among stale ones", open, nil, []github.Comment{
+		{"assigned long ago, silent, is still taken", assigned, []github.TimelineEvent{{Event: "assigned", CreatedAt: daysAgo(90), Assignee: &github.User{Login: "alice"}}}, nil, Claimed},
+		{"assigned beats a commit", assigned, []github.TimelineEvent{commitRef("abc123", daysAgo(4))}, nil, Claimed},
+
+		// A comment alone is talk, not work: it never hides an issue.
+		{"fresh claim comment stays free", open, nil, []github.Comment{comment("bob", "I'll take this", daysAgo(3))}, Free},
+		{"old claim comment stays free", open, nil, []github.Comment{comment("bob", "I'd like to work on this", daysAgo(40))}, Free},
+		{"several claim comments stay free", open, nil, []github.Comment{
 			comment("bob", "can I work on this?", daysAgo(50)),
-			comment("carol", "I'd like to work on this", daysAgo(4)),
-		}, Claimed},
+			comment("carol", "/assign", daysAgo(4)),
+		}, Free},
+		{"bot claim ignored", open, nil, []github.Comment{{User: github.User{Login: "k8s-ci-robot", Type: "Bot"}, Body: "/assign", CreatedAt: daysAgo(1)}}, Free},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			r := Evaluate("o/r", tt.issue, tt.timeline, tt.comments, now, DefaultStaleAfter)
 			if r.Verdict != tt.want {
-				t.Fatalf("verdict = %s, want %s (claims=%+v prs=%+v)", r.Verdict, tt.want, r.Claims, r.LinkedPRs)
+				t.Fatalf("verdict = %s, want %s (claims=%+v prs=%+v commits=%+v)", r.Verdict, tt.want, r.Claims, r.LinkedPRs, r.Commits)
 			}
 			if r.Advice == "" {
 				t.Error("advice is empty")
+			}
+		})
+	}
+}
+
+func TestEvaluateRecordsCommits(t *testing.T) {
+	issue := github.Issue{Number: 1, State: "open", CreatedAt: daysAgo(30)}
+	r := Evaluate("o/r", issue, []github.TimelineEvent{
+		commitRef("aaa", daysAgo(9)), commitRef("bbb", daysAgo(2)), commitRef("aaa", daysAgo(9)),
+	}, nil, now, DefaultStaleAfter)
+	if len(r.Commits) != 2 || r.Commits[0].SHA != "bbb" || r.Commits[1].SHA != "aaa" {
+		t.Fatalf("commits = %+v, want bbb then aaa, duplicates collapsed", r.Commits)
+	}
+	if r.Commits[0].URL == "" || r.Commits[0].Actor != "dev" || !r.Commits[0].At.Equal(daysAgo(2)) {
+		t.Errorf("commit = %+v, want url, actor and time", r.Commits[0])
+	}
+}
+
+func TestEvaluateAssigneeStaleAdvice(t *testing.T) {
+	issue := github.Issue{Number: 1, State: "open", CreatedAt: daysAgo(100), Assignees: []github.User{user("alice")}}
+	silent := Evaluate("o/r", issue, []github.TimelineEvent{{Event: "assigned", CreatedAt: daysAgo(90), Assignee: &github.User{Login: "alice"}}}, nil, now, DefaultStaleAfter)
+	busy := Evaluate("o/r", issue, []github.TimelineEvent{{Event: "assigned", CreatedAt: daysAgo(2), Assignee: &github.User{Login: "alice"}}}, nil, now, DefaultStaleAfter)
+	if silent.Advice == busy.Advice {
+		t.Errorf("a silent assignee should get different advice than an active one: %q", silent.Advice)
+	}
+	if len(silent.Claims) != 1 || !silent.Claims[0].Stale {
+		t.Errorf("claims = %+v, want alice, stale", silent.Claims)
+	}
+}
+
+func TestClaimHint(t *testing.T) {
+	open := github.Issue{Number: 7, State: "open", CreatedAt: daysAgo(60)}
+	assigned := open
+	assigned.Assignees = []github.User{user("bob")}
+	tests := []struct {
+		name     string
+		issue    github.Issue
+		comments []github.Comment
+		want     string
+	}{
+		{"no comments", open, nil, ""},
+		{"ordinary comment", open, []github.Comment{comment("bob", "Same here", daysAgo(3))}, ""},
+		{"one claim", open, []github.Comment{comment("bob", "I'll take this", daysAgo(3))}, "claim comment 3d ago"},
+		{"latest claim wins", open, []github.Comment{
+			comment("bob", "can I work on this?", daysAgo(50)),
+			comment("carol", "I'd like to work on this", daysAgo(4)),
+		}, "claim comment 4d ago"},
+		{"assignee's own claim is not a comment claim", assigned, []github.Comment{comment("bob", "I'll take this", daysAgo(3))}, ""},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			r := Evaluate("o/r", tt.issue, nil, tt.comments, now, DefaultStaleAfter)
+			if got := r.ClaimHint(now); got != tt.want {
+				t.Errorf("ClaimHint = %q, want %q", got, tt.want)
 			}
 		})
 	}
@@ -158,5 +226,17 @@ func TestEvaluateDeduplicatesPRsAndKeepsLastThreeComments(t *testing.T) {
 	}
 	if !r.LastActivity.Equal(daysAgo(1)) {
 		t.Errorf("last activity = %v, want %v", r.LastActivity, daysAgo(1))
+	}
+}
+
+func TestCommitHTMLURL(t *testing.T) {
+	for in, want := range map[string]string{
+		"https://api.github.com/repos/o/r/commits/abc": "https://github.com/o/r/commit/abc",
+		"https://github.com/o/r/commit/abc":            "https://github.com/o/r/commit/abc",
+		"":                                             "",
+	} {
+		if got := commitHTMLURL(in); got != want {
+			t.Errorf("commitHTMLURL(%q) = %q, want %q", in, got, want)
+		}
 	}
 }

@@ -118,7 +118,7 @@ func fireWatchTick(h *harness, c *fakeClock) {
 func TestWatchFirstPollIsSilentAndShowsAllCurrent(t *testing.T) {
 	c := &fakeClock{now: fixedNow}
 	a := watchReport("etcd-io/etcd", 42, "server: lease renewal race", check.Free)
-	b := watchReport("etcd-io/bbolt", 7, "db: close the file on error", check.StaleClaim)
+	b := watchReport("etcd-io/bbolt", 7, "db: close the file on error", check.Free)
 	w := &watchStub{fn: func(call int, q find.Query) (watch.Poll, error) {
 		return pollWith(c.Now(), call, nil, []watch.Found{foundAt(a, fixedNow), foundAt(b, fixedNow)}), nil
 	}}
@@ -143,7 +143,7 @@ func TestWatchFirstPollIsSilentAndShowsAllCurrent(t *testing.T) {
 	h.lacks("etcd-io/etcd#42")
 	h.press("a")
 	h.contains("etcd-io/etcd#42", "server: lease renewal race", "FREE",
-		"etcd-io/bbolt#7", "db: close the file on error", "STALE-CLAIM", "12:00")
+		"etcd-io/bbolt#7", "db: close the file on error", "FREE", "12:00")
 	h.lacks("4 Watch (", "▸ new")
 	h.press("a")
 	h.lacks("etcd-io/etcd#42")
@@ -196,7 +196,7 @@ func TestWatchNewIssuesNewestFirstAndUnseenClearedOnOpen(t *testing.T) {
 	c := &fakeClock{now: fixedNow}
 	existing := watchReport("a/one", 1, "first existing issue", check.Free)
 	older := watchReport("b/two", 2, "second new issue", check.Free)
-	newer := watchReport("c/three", 3, "third new issue", check.StaleClaim)
+	newer := watchReport("c/three", 3, "third new issue", check.Free)
 	latest := watchReport("d/four", 4, "fourth new issue", check.Free)
 	w := &watchStub{fn: func(call int, q find.Query) (watch.Poll, error) {
 		switch call {
@@ -278,7 +278,7 @@ func TestWatchNewIssuesNewestFirstAndUnseenClearedOnOpen(t *testing.T) {
 
 func TestWatchKeysWorkLikeFind(t *testing.T) {
 	c := &fakeClock{now: fixedNow}
-	a := watchReport("etcd-io/bbolt", 1400, "db: accept a truncated file", check.StaleClaim)
+	a := watchReport("etcd-io/bbolt", 1400, "db: accept a truncated file", check.Free)
 	a.Advice = "Reproduce it first."
 	w := &watchStub{fn: func(call int, q find.Query) (watch.Poll, error) {
 		p := pollWith(c.Now(), call, nil, []watch.Found{foundAt(a, fixedNow)})
@@ -315,7 +315,7 @@ func TestWatchKeysWorkLikeFind(t *testing.T) {
 		t.Errorf("unseen after o = %d, want 0", got)
 	}
 	h.press("enter")
-	h.contains("Find › etcd-io/bbolt#1400", "db: accept a truncated file", "STALE-CLAIM")
+	h.contains("Find › etcd-io/bbolt#1400", "db: accept a truncated file", "FREE")
 }
 
 func TestWatchPollErrorKeepsTabAndRecovers(t *testing.T) {
@@ -478,7 +478,7 @@ func TestWatchNotifiesNewIssuesAndReportsNotifierErrors(t *testing.T) {
 	c := &fakeClock{now: fixedNow}
 	a := watchReport("etcd-io/etcd", 42, "server: lease renewal race", check.Free)
 	b := watchReport("etcd-io/bbolt", 7, "db: close the file on error", check.Free)
-	other := watchReport("etcd-io/bbolt", 8, "another new issue", check.StaleClaim)
+	other := watchReport("etcd-io/bbolt", 8, "another new issue", check.Free)
 	w := &watchStub{fn: func(call int, q find.Query) (watch.Poll, error) {
 		switch call {
 		case 1:

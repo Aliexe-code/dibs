@@ -20,15 +20,20 @@ import (
 
 const findHelp = `Usage: dibs find [flags] <scope>...
 
-Find open, unassigned issues that are actually free to work on, across one
-or more repositories or organisations. Issues with an open PR, a fresh
-claim, a merged fix, or that are tracking issues are hidden.
+Find open issues that are actually free to work on, across one or more
+repositories or organisations, newest opened first. Only FREE issues are
+listed: an issue that is assigned, has an open or linked PR, is referenced by
+a commit, already has a merged fix, or is a tracking issue is hidden. A
+comment alone ("I'd like to work on this") does not hide an issue; it shows
+as a "claim comment 3d ago" note under the issue.
 
-<scope> is owner/repo, org:owner, or a bare owner (treated as org:owner).
+<scope> is owner/repo, org:owner, a bare owner (treated as org:owner), or a
+github.com URL of a repository or owner.
 
 Columns:
-  VERDICT   FREE, or STALE-CLAIM when the claimer has gone silent
+  VERDICT   always FREE
   ISSUE     repo#number
+  OPENED    when the issue was opened, with "new" for the last 7 days
   ACTIVE    when the issue was last active (e.g. 3d ago)
   COMMENTS  total comments on the issue
   TITLE     issue title
@@ -70,7 +75,7 @@ func (l *labelFlags) Set(v string) error {
 	return nil
 }
 
-// defaultStaleDays is the default of --stale-days: days of silence after which a claim counts as stale.
+// defaultStaleDays is the default of --stale-days: days of silence after which an assignment counts as stale.
 const defaultStaleDays = 21
 
 // addScanFlags registers the scan flags shared by find and watch
@@ -86,26 +91,29 @@ func addScanFlags(fs *flag.FlagSet, maxRequestsHelp string) func() (find.Options
 }
 
 // addQueryFlags registers the flags shared by find and watch (--label,
-// --text, --days, --stale-days, --free-only) and returns a builder that
-// turns the parsed values and the positional scopes into a find.Query.
+// --text, --days, --stale-days, and --free-only, kept as a no-op since FREE
+// is the only verdict listed) and returns a builder that turns the parsed
+// values and the positional scopes, normalised (find.NormalizeScope), into
+// a find.Query.
 // Callers set any extra fields (e.g. find's Limit) themselves.
 func addQueryFlags(fs *flag.FlagSet) func(scopes []string) find.Query {
 	var labels labelFlags
 	fs.Var(&labels, "label", "label to require (repeatable, OR-ed)")
 	text := fs.String("text", "", "extra search terms, appended verbatim")
 	days := fs.Int("days", 0, "only issues updated in the last N days (0 = no limit)")
-	staleDays := fs.Int("stale-days", defaultStaleDays, "days of silence after which a claim counts as stale")
-	freeOnly := fs.Bool("free-only", false, "only show FREE issues (hide STALE-CLAIM)")
+	staleDays := fs.Int("stale-days", defaultStaleDays, "days of silence after which an assignment counts as stale (dibs check)")
+	fs.Bool("free-only", false, "no-op, kept for old scripts: only FREE issues are listed")
 	return func(scopes []string) find.Query {
+		norm := make([]string, len(scopes))
+		for i, s := range scopes {
+			norm[i] = find.NormalizeScope(s)
+		}
 		q := find.Query{
-			Scopes:     scopes,
+			Scopes:     norm,
 			Labels:     []string(labels),
 			Text:       *text,
 			Days:       *days,
 			StaleAfter: time.Duration(*staleDays) * 24 * time.Hour,
-		}
-		if *freeOnly {
-			q.Want = []check.Verdict{check.Free}
 		}
 		return q
 	}
@@ -167,7 +175,11 @@ func printFind(w io.Writer, res find.Result, now time.Time) {
 	fmt.Fprintln(w, lines[0])
 	for i, cand := range res.Candidates {
 		fmt.Fprintln(w, lines[i+1])
-		fmt.Fprintf(w, "  %s\n", cand.URL)
+		if hint := cand.ClaimHint(now); hint != "" {
+			fmt.Fprintf(w, "  %s  (%s)\n", cand.URL, hint)
+		} else {
+			fmt.Fprintf(w, "  %s\n", cand.URL)
+		}
 	}
 	fmt.Fprintln(w, res.Summary())
 	printFailed(w, res.Failed)

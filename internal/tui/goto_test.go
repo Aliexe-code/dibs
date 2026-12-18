@@ -66,7 +66,7 @@ func TestGotoAcceptsEveryTargetForm(t *testing.T) {
 			if got := f.rulesRepos(); len(got) != 0 {
 				t.Errorf("Rules calls = %v for an issue target", got)
 			}
-			h.contains("Go to › "+tc.ref.String(), "STALE-CLAIM", "Claims (1)", "Recent comments")
+			h.contains("Go to › "+tc.ref.String(), "FREE", "Claims (1)", "Recent comments")
 		})
 	}
 }
@@ -140,7 +140,7 @@ func TestGotoPasteFullURL(t *testing.T) {
 		t.Fatalf("pasted input = %q, want %q", got, url)
 	}
 	h.press("enter")
-	h.contains("Go to › etcd-io/bbolt#1400", "STALE-CLAIM")
+	h.contains("Go to › etcd-io/bbolt#1400", "FREE")
 }
 
 func TestGotoHistoryRecallAndLimit(t *testing.T) {
@@ -228,7 +228,7 @@ func TestGotoEscFromOpenedViewReturnsToPreviousContext(t *testing.T) {
 		t.Errorf("esc did not return to the issue detail:\n%s\nwant:\n%s", got, detail)
 	}
 	h.press("esc") // and then to the Find list
-	h.contains("etcd-io/bbolt#1400", "STALE-CLAIM")
+	h.contains("etcd-io/bbolt#1400", "FREE")
 	if h.quit {
 		t.Fatal("esc quit")
 	}
@@ -269,7 +269,7 @@ func TestGotoIssueLoadingErrorAndRetry(t *testing.T) {
 	for _, msg := range held {
 		h.send(msg)
 	}
-	h.contains("Go to › etcd-io/bbolt#1400", "STALE-CLAIM", "Claims (1)")
+	h.contains("Go to › etcd-io/bbolt#1400", "FREE", "Claims (1)")
 	h.lacks("Loading etcd-io/bbolt#1400")
 
 	// A failed first load shows the error and R retries it.
@@ -288,7 +288,7 @@ func TestGotoIssueLoadingErrorAndRetry(t *testing.T) {
 		t.Errorf("status = %q, want a could-not-load message", got)
 	}
 	h.press("R")
-	h.contains("Go to › etcd-io/bbolt#12", "STALE-CLAIM", "Claims (1)")
+	h.contains("Go to › etcd-io/bbolt#12", "FREE", "Claims (1)")
 	h.lacks("Could not load")
 }
 

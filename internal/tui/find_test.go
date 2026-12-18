@@ -31,7 +31,7 @@ func TestFindLoadsLazilyOnFirstShow(t *testing.T) {
 		t.Fatalf("Find called %d times, want 1", f.numFind())
 	}
 	h.contains("VERDICT", "ISSUE", "OPENED", "ACTIVE", "COMMENTS", "TITLE",
-		"FREE", "STALE-CLAIM", "etcd-io/bbolt#1400", "etcd-io/etcd#19001", "   120  ", "146d")
+		"FREE", "FREE", "etcd-io/bbolt#1400", "etcd-io/etcd#19001", "   120  ", "146d")
 	h.contains("scanned 42 issues · kept 3 · dropped: HAS-OPEN-PR 20, CLAIMED 15, TRACKING 3 · errors 1")
 	h.press("1", "2", "tab", "tab", "tab") // shown again and again: no new load
 	if f.numFind() != 1 {
@@ -115,15 +115,27 @@ func TestIssueDetailShowsTheCheckReport(t *testing.T) {
 	h.contains(
 		"Find › etcd-io/bbolt#1400",
 		"https://github.com/etcd-io/bbolt/issues/1400",
-		"STALE-CLAIM", "Reproduce it, then comment with the root cause",
+		"FREE", "Reproduce it, then comment with the root cause",
 		"good first issue, help wanted", "@maintainer",
-		"Claims (1)", "@alice via comment", "STALE",
+		"Claims (1)", "@alice via comment", "comment only",
 		"Linked PRs (1)", "#1401 closed @alice",
 		"Recent comments", "@alice: I'll take this one.", "@maintainer: Sure, go ahead. Please add a test.", "@alice: Sorry, I no longer have time",
 	)
 	h.contains("c recheck", "esc back")
 	h.press("esc")
-	h.contains("etcd-io/bbolt#1400", "STALE-CLAIM")
+	h.contains("etcd-io/bbolt#1400", "FREE")
+}
+
+func TestIssueDetailListsCommits(t *testing.T) {
+	f := &fakes{checkFn: func(int, github.IssueRef) (check.Report, error) {
+		r := sampleIssue()
+		r.Verdict = check.HasCommit
+		r.Commits = []check.LinkedCommit{{SHA: "0123456789abcdef", Actor: "dev", At: fixedNow.AddDate(0, 0, -2)}}
+		return r, nil
+	}}
+	h := newTestModel(t, f.all(), findOpts)
+	h.press("2", "enter", "c") // c rechecks the issue through Check
+	h.contains("HAS-COMMIT", "Commits (1)", "0123456 @dev, 2d ago")
 }
 
 func TestRecheckReloadsThatIssue(t *testing.T) {
@@ -439,7 +451,7 @@ func TestEscWalksBackThroughTheStack(t *testing.T) {
 	h.press("esc")
 	h.contains("Find › etcd-io/bbolt#1400")
 	h.press("q") // q also goes back
-	h.contains("etcd-io/bbolt#1400", "STALE-CLAIM")
+	h.contains("etcd-io/bbolt#1400", "FREE")
 	if h.quit {
 		t.Fatal("q quit instead of going back")
 	}

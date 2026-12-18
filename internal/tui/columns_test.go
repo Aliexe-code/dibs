@@ -8,6 +8,8 @@ import (
 	"testing"
 	"time"
 
+	"charm.land/lipgloss/v2"
+
 	"github.com/Aliexe-code/dibs/internal/check"
 	"github.com/Aliexe-code/dibs/internal/find"
 	"github.com/Aliexe-code/dibs/internal/watch"
@@ -24,8 +26,10 @@ func freshFind() find.Result {
 			Created: fixedNow.Add(-opened), LastActivity: fixedNow.Add(-active),
 		}
 	}
+	claimed := cand("etcd-io/etcd", 19001, "server: lease renewal can race with revoke", check.Free, 3*day, day, 4, "bug")
+	claimed.Claims = []check.Claim{{User: "alice", Via: "comment", Since: fixedNow.Add(-2 * day), LastActivity: fixedNow.Add(-day)}}
 	cands := []check.Report{
-		cand("etcd-io/etcd", 19001, "server: lease renewal can race with revoke", check.StaleClaim, 3*day, day, 4, "bug"),
+		claimed,
 		cand("kubernetes/kubernetes", 99999, "kubelet: stop leaking a goroutine in the pod worker", check.Free, 146*day, 2*day, 12, "good first issue", "sig/node"),
 		cand("etcd-io/bbolt", 1402, "db: document the freelist sync option", check.Free, 5*time.Hour, 5*time.Hour, 0, "good first issue", "docs"),
 		cand("etcd-io/raft", 88, "tracker: add a progress test", check.Free, 6*day, 3*day, 2, "help wanted"),
@@ -64,7 +68,7 @@ func TestFindRanksFreeAndNewFirst(t *testing.T) {
 	h.resize(140, 20)
 	h.press("2")
 	view := h.view()
-	order := []string{"etcd-io/bbolt#1402", "etcd-io/raft#88", "etcd-io/bbolt#1300", "kubernetes/kubernetes#99999", "etcd-io/etcd#19001"}
+	order := []string{"etcd-io/bbolt#1402", "etcd-io/etcd#19001", "etcd-io/raft#88", "etcd-io/bbolt#1300", "kubernetes/kubernetes#99999"}
 	last := -1
 	for _, ref := range order {
 		i := strings.Index(view, ref)
@@ -73,9 +77,7 @@ func TestFindRanksFreeAndNewFirst(t *testing.T) {
 		}
 		last = i
 	}
-	// "new" is text, not only colour: the two issues opened this week carry it,
-	// and the free issue opened 20 days ago and the stale claim (3 days) differ
-	// only in that the stale claim is new too.
+	// "new" is text, not only colour: the three issues opened this week carry it.
 	for ref, isNew := range map[string]bool{
 		"etcd-io/bbolt#1402": true, "etcd-io/raft#88": true, "etcd-io/etcd#19001": true,
 		"etcd-io/bbolt#1300": false, "kubernetes/kubernetes#99999": false,
@@ -87,12 +89,41 @@ func TestFindRanksFreeAndNewFirst(t *testing.T) {
 	h.contains("LABELS", "good first issue, docs")
 }
 
-func TestFindHeaderFollowsTheFreeOnlyToggle(t *testing.T) {
+// A claim comment shows as a muted note after the title; it never hides the
+// issue or changes its verdict. A narrow window drops the note first.
+func TestFindShowsClaimCommentHint(t *testing.T) {
 	h := freshHarness(t)
-	h.resize(100, 20)
-	h.press("2", "f")
-	h.contains("VERDICT", "OPENED", "etcd-io/bbolt#1402")
-	h.lacks("STALE-CLAIM", "etcd-io/etcd#19001")
+	h.resize(140, 20)
+	h.press("2")
+	row := lineWith(h.view(), "etcd-io/etcd#19001")
+	if !strings.Contains(row, "FREE") || !strings.Contains(row, "server: lease renewal") || !strings.HasSuffix(row, "  claim comment 2d") {
+		t.Errorf("row = %q, want FREE with the claim comment note after the title", row)
+	}
+	if strings.Contains(lineWith(h.view(), "etcd-io/raft#88"), "claim comment") {
+		t.Error("an issue without a claim comment shows a note")
+	}
+	h.resize(72, 20)
+	if row := lineWith(h.view(), "etcd-io/etcd#19001"); strings.Contains(row, "claim") {
+		t.Errorf("72 wide: row = %q, want the note dropped to keep the title", row)
+	}
+}
+
+func TestHintedCell(t *testing.T) {
+	plain := lipgloss.NewStyle()
+	for _, tc := range []struct {
+		title, hint string
+		w           int
+		want        string
+	}{
+		{"short", "", 20, "short               "},
+		{"short", "note", 20, "short  note         "},
+		{"a title that is long enough", "note", 20, "a title that is lon…"},
+		{"a title that is quite a bit longer than that", "note", 34, "a title that is quite a bit…  note"},
+	} {
+		if got := hinted(tc.title, tc.hint, plain, plain)(tc.w, false); got != tc.want {
+			t.Errorf("hinted(%q, %q)(%d) = %q, want %q", tc.title, tc.hint, tc.w, got, tc.want)
+		}
+	}
 }
 
 // headerRow is the index of the column header in the view, or -1.
@@ -201,7 +232,7 @@ func TestLayoutDropsColumnsForTheTitle(t *testing.T) {
 
 func TestWatchHasAHeader(t *testing.T) {
 	c := &fakeClock{now: fixedNow}
-	a := watchReport("etcd-io/bbolt", 1400, "db: accept a truncated file", check.StaleClaim)
+	a := watchReport("etcd-io/bbolt", 1400, "db: accept a truncated file", check.Free)
 	w := &watchStub{fn: func(call int, q find.Query) (watch.Poll, error) {
 		p := pollWith(c.Now(), call, nil, []watch.Found{foundAt(a, fixedNow)})
 		if call > 1 {
@@ -219,7 +250,7 @@ func TestWatchHasAHeader(t *testing.T) {
 			t.Errorf("Watch header %q lacks %s", head, want)
 		}
 	}
-	if col(head, strings.Index(head, "VERDICT")) != col(row, strings.Index(row, "STALE-CLAIM")) || col(head, strings.Index(head, "NEW")) != col(row, strings.Index(row, "new")) {
+	if col(head, strings.Index(head, "VERDICT")) != col(row, strings.Index(row, "FREE")) || col(head, strings.Index(head, "NEW")) != col(row, strings.Index(row, "new")) {
 		t.Errorf("Watch header does not line up:\n%s\n%s", head, row)
 	}
 }

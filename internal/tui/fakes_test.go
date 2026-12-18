@@ -281,7 +281,7 @@ func sampleFind() find.Result {
 			Verdict: v, Advice: "Reproduce it, then comment with the root cause and your proposed fix.",
 		}
 	}
-	first := cand("etcd-io/bbolt", 1400, "db: Open accepts a file truncated below meta.Pgid, then faults on the first page access", check.StaleClaim, 1, 3)
+	first := cand("etcd-io/bbolt", 1400, "db: Open accepts a file truncated below meta.Pgid, then faults on the first page access", check.Free, 1, 3)
 	first.Claims = []check.Claim{
 		{User: "alice", Via: "comment", Since: fixedNow.Add(-40 * 24 * time.Hour), LastActivity: fixedNow.Add(-30 * 24 * time.Hour), Stale: true},
 	}
@@ -296,7 +296,7 @@ func sampleFind() find.Result {
 	return find.Result{
 		Candidates: []check.Report{
 			first,
-			cand("etcd-io/etcd", 19001, "server: lease renewal can race with revoke", check.StaleClaim, 13, 1),
+			cand("etcd-io/etcd", 19001, "server: lease renewal can race with revoke", check.Free, 13, 1),
 			cand("kubernetes/kubernetes", 99999, "kubelet: stop leaking a goroutine in the pod worker", check.Free, 146, 120),
 		},
 		Scanned: 42, Kept: 3, Errors: 1,
@@ -396,11 +396,9 @@ func fakeParse(line string) (find.Query, error) {
 				return find.Query{}, errors.New("--stale-days must be more than 0")
 			}
 			q.StaleAfter = time.Duration(n) * 24 * time.Hour
-		case a == "--free-only":
-			q.Want = []check.Verdict{check.Free}
 		case strings.HasPrefix(a, "--"):
 		default:
-			q.Scopes = append(q.Scopes, a)
+			q.Scopes = append(q.Scopes, find.NormalizeScope(a))
 		}
 	}
 	if len(q.Scopes) == 0 {

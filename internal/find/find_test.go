@@ -285,19 +285,25 @@ func TestRunOrgScopeKept(t *testing.T) {
 	}
 }
 
-// Slice 3: open-PR and freshly-claimed issues are dropped; a stale claim is kept.
+// Slice 3: only FREE issues are kept. Assigned issues, open PRs and commits
+// hide an issue; a claim comment alone does not.
 func TestRunFiltering(t *testing.T) {
+	assigned := issue("o/r", 5, "Assigned", daysAgo(20))
+	assigned.Assignees = []github.User{user("alice")}
 	fake := &fakeGitHub{
 		searchRules: []searchRule{
 			{match: "repo:o/r", items: []github.Issue{
 				issue("o/r", 1, "Has open PR", daysAgo(20)),
-				issue("o/r", 2, "Freshly claimed", daysAgo(20)),
-				issue("o/r", 3, "Stale claim", daysAgo(60)),
+				issue("o/r", 2, "Fresh claim comment", daysAgo(20)),
+				issue("o/r", 3, "Old claim comment", daysAgo(60)),
 				issue("o/r", 4, "Free one", daysAgo(20)),
+				assigned,
+				issue("o/r", 6, "Has a commit", daysAgo(20)),
 			}},
 		},
 		timelines: map[string][]github.TimelineEvent{
 			"o/r#1": {openPREvent("o/r", 99, "pr-author", daysAgo(1))},
+			"o/r#6": {{Event: "referenced", CommitID: "abc123", CreatedAt: daysAgo(3)}},
 		},
 		comments: map[string][]github.Comment{
 			"o/r#2": {comment("bob", "I'll take this", daysAgo(2))},
@@ -310,26 +316,25 @@ func TestRunFiltering(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Run: %v", err)
 	}
-	if res.Scanned != 4 {
-		t.Errorf("Scanned = %d, want 4", res.Scanned)
+	if res.Scanned != 6 {
+		t.Errorf("Scanned = %d, want 6", res.Scanned)
 	}
 	if res.Errors != 0 {
 		t.Errorf("Errors = %d, want 0", res.Errors)
 	}
-	if len(res.Candidates) != 2 {
-		t.Fatalf("Candidates = %+v, want 2 (FREE #4 and STALE-CLAIM #3)", res.Candidates)
+	got := candidateNumbers(res)
+	if want := []int{2, 4, 3}; len(got) != len(want) || got[0] != want[0] || got[1] != want[1] || got[2] != want[2] {
+		t.Fatalf("candidates = %v, want %v (claim comments stay FREE)", got, want)
 	}
-	verdicts := map[int]check.Verdict{}
 	for _, cand := range res.Candidates {
-		verdicts[cand.Number] = cand.Verdict
+		if cand.Verdict != check.Free {
+			t.Errorf("#%d verdict = %s, want FREE", cand.Number, cand.Verdict)
+		}
 	}
-	if verdicts[4] != check.Free {
-		t.Errorf("#4 verdict = %s, want FREE", verdicts[4])
+	if hint := res.Candidates[0].ClaimHint(testNow); hint != "claim comment 2d ago" {
+		t.Errorf("#2 hint = %q, want the claim comment hint", hint)
 	}
-	if verdicts[3] != check.StaleClaim {
-		t.Errorf("#3 verdict = %s, want STALE-CLAIM", verdicts[3])
-	}
-	wantRejected := map[check.Verdict]int{check.HasOpenPR: 1, check.Claimed: 1}
+	wantRejected := map[check.Verdict]int{check.HasOpenPR: 1, check.Claimed: 1, check.HasCommit: 1}
 	if len(res.Rejected) != len(wantRejected) {
 		t.Fatalf("Rejected = %v, want %v", res.Rejected, wantRejected)
 	}
@@ -340,49 +345,35 @@ func TestRunFiltering(t *testing.T) {
 	}
 }
 
-// Slice 4: Want={FREE} drops STALE-CLAIM.
-func TestRunWantFreeOnly(t *testing.T) {
+// Slice 4: Want={FREE} is the default, so asking for it changes nothing.
+func TestRunWantFreeIsTheDefault(t *testing.T) {
+	assigned := issue("o/r", 2, "Assigned", daysAgo(60))
+	assigned.Assignees = []github.User{user("carol")}
 	fake := &fakeGitHub{
 		searchRules: []searchRule{
-			{match: "repo:o/r", items: []github.Issue{
-				issue("o/r", 1, "Free one", daysAgo(5)),
-				issue("o/r", 2, "Stale claim", daysAgo(60)),
-			}},
-		},
-		comments: map[string][]github.Comment{
-			"o/r#2": {comment("carol", "I'll take this", daysAgo(40))},
+			{match: "repo:o/r", items: []github.Issue{issue("o/r", 1, "Free one", daysAgo(5)), assigned}},
 		},
 	}
-	c := fake.client(t)
-
-	res, err := Run(context.Background(), c, Query{
-		Scopes: []string{"o/r"},
-		Want:   []check.Verdict{check.Free},
-	}, testNow, Options{})
-	if err != nil {
-		t.Fatalf("Run: %v", err)
-	}
-	if len(res.Candidates) != 1 || res.Candidates[0].Number != 1 || res.Candidates[0].Verdict != check.Free {
-		t.Fatalf("Candidates = %+v, want only FREE #1", res.Candidates)
-	}
-	if res.Scanned != 2 {
-		t.Errorf("Scanned = %d, want 2", res.Scanned)
-	}
-	if len(res.Rejected) != 1 || res.Rejected[check.StaleClaim] != 1 {
-		t.Errorf("Rejected = %v, want {STALE-CLAIM: 1}", res.Rejected)
+	for _, want := range [][]check.Verdict{nil, {check.Free}} {
+		res, err := Run(context.Background(), fake.client(t), Query{Scopes: []string{"o/r"}, Want: want}, testNow, Options{})
+		if err != nil {
+			t.Fatalf("Run: %v", err)
+		}
+		if len(res.Candidates) != 1 || res.Candidates[0].Number != 1 {
+			t.Fatalf("Want=%v: candidates = %+v, want only FREE #1", want, res.Candidates)
+		}
+		if len(res.Rejected) != 1 || res.Rejected[check.Claimed] != 1 {
+			t.Errorf("Want=%v: Rejected = %v, want {CLAIMED: 1}", want, res.Rejected)
+		}
 	}
 }
 
 func TestRunWantClaimed(t *testing.T) {
+	assigned := issue("o/r", 2, "Assigned", daysAgo(5))
+	assigned.Assignees = []github.User{user("bob")}
 	fake := &fakeGitHub{
 		searchRules: []searchRule{
-			{match: "repo:o/r", items: []github.Issue{
-				issue("o/r", 1, "Free one", daysAgo(5)),
-				issue("o/r", 2, "Fresh claim", daysAgo(5)),
-			}},
-		},
-		comments: map[string][]github.Comment{
-			"o/r#2": {comment("bob", "I'll take this", daysAgo(2))},
+			{match: "repo:o/r", items: []github.Issue{issue("o/r", 1, "Free one", daysAgo(5)), assigned}},
 		},
 	}
 	c := fake.client(t)
@@ -402,16 +393,16 @@ func TestRunWantClaimed(t *testing.T) {
 	}
 }
 
-// Slice 5: FREE before STALE-CLAIM; within a verdict newest LastActivity first.
+// Slice 5: newest opened first; ties by last activity, then number.
 func sortingFake() *fakeGitHub {
 	return &fakeGitHub{
 		searchRules: []searchRule{
 			{match: "repo:o/r", items: []github.Issue{
 				issue("o/r", 10, "Free ten days old", daysAgo(10)),
-				issue("o/r", 12, "Stale forty days", daysAgo(50)),
+				issue("o/r", 12, "Claim comment, fifty days", daysAgo(50)),
 				issue("o/r", 11, "Free one day old", daysAgo(1)),
 				issue("o/r", 14, "Free one day old too", daysAgo(1)),
-				issue("o/r", 13, "Stale thirty days", daysAgo(50)),
+				issue("o/r", 13, "Claim comment, fifty days", daysAgo(50)),
 			}},
 		},
 		comments: map[string][]github.Comment{
@@ -446,8 +437,10 @@ func TestRunSorting(t *testing.T) {
 			t.Fatalf("candidates = %v, want %v", got, want)
 		}
 	}
-	if res.Candidates[0].Verdict != check.Free || res.Candidates[4].Verdict != check.StaleClaim {
-		t.Errorf("verdicts = %s..%s, want FREE first and STALE-CLAIM last", res.Candidates[0].Verdict, res.Candidates[4].Verdict)
+	for _, cand := range res.Candidates {
+		if cand.Verdict != check.Free {
+			t.Errorf("#%d verdict = %s, want FREE", cand.Number, cand.Verdict)
+		}
 	}
 }
 
@@ -495,12 +488,12 @@ func TestRunLimitDefaultIs20(t *testing.T) {
 
 // StaleAfter is passed through to check.Evaluate.
 func TestRunStaleAfter(t *testing.T) {
+	assigned := issue("o/r", 1, "Assigned ten days ago", daysAgo(30))
+	assigned.Assignees = []github.User{user("bob")}
 	fake := &fakeGitHub{
-		searchRules: []searchRule{
-			{match: "repo:o/r", items: []github.Issue{issue("o/r", 1, "Claimed ten days ago", daysAgo(30))}},
-		},
-		comments: map[string][]github.Comment{
-			"o/r#1": {comment("bob", "I'll take this", daysAgo(10))},
+		searchRules: []searchRule{{match: "repo:o/r", items: []github.Issue{assigned}}},
+		timelines: map[string][]github.TimelineEvent{
+			"o/r#1": {{Event: "assigned", CreatedAt: daysAgo(10), Assignee: &github.User{Login: "bob"}}},
 		},
 	}
 	c := fake.client(t)
@@ -508,12 +501,48 @@ func TestRunStaleAfter(t *testing.T) {
 	res, err := Run(context.Background(), c, Query{
 		Scopes:     []string{"o/r"},
 		StaleAfter: 7 * 24 * time.Hour,
+		Want:       []check.Verdict{check.Claimed},
 	}, testNow, Options{})
 	if err != nil {
 		t.Fatalf("Run: %v", err)
 	}
-	if len(res.Candidates) != 1 || res.Candidates[0].Verdict != check.StaleClaim {
-		t.Fatalf("Candidates = %+v, want STALE-CLAIM #1 with a 7-day stale threshold", res.Candidates)
+	if len(res.Candidates) != 1 || len(res.Candidates[0].Claims) != 1 || !res.Candidates[0].Claims[0].Stale {
+		t.Fatalf("Candidates = %+v, want #1 with a stale assignment under a 7-day threshold", res.Candidates)
+	}
+}
+
+func TestNormalizeScope(t *testing.T) {
+	for _, tc := range []struct{ in, want string }{
+		{"etcd-io/bbolt", "etcd-io/bbolt"},
+		{"  etcd-io/bbolt  ", "etcd-io/bbolt"},
+		{"https://github.com/etcd-io/bbolt", "etcd-io/bbolt"},
+		{"http://github.com/etcd-io/bbolt/", "etcd-io/bbolt"},
+		{"https://www.github.com/etcd-io/bbolt", "etcd-io/bbolt"},
+		{"github.com/etcd-io/bbolt.git", "etcd-io/bbolt"},
+		{"https://github.com/etcd-io/bbolt/issues", "etcd-io/bbolt"},
+		{"https://github.com/etcd-io/bbolt/issues?q=is%3Aopen", "etcd-io/bbolt"},
+		{"https://github.com/etcd-io/bbolt#readme", "etcd-io/bbolt"},
+		{"https://github.com/etcd-io", "etcd-io"},
+		{"https://github.com/orgs/etcd-io", "etcd-io"},
+		{"git@github.com:etcd-io/bbolt.git", "etcd-io/bbolt"},
+		{"org:etcd-io", "org:etcd-io"},
+		{"a/b/c", "a/b/c"}, // not a URL: left for validation to reject
+		{"https://gitlab.com/a/b", "https://gitlab.com/a/b"},
+	} {
+		if got := NormalizeScope(tc.in); got != tc.want {
+			t.Errorf("NormalizeScope(%q) = %q, want %q", tc.in, got, tc.want)
+		}
+	}
+}
+
+func TestRunAcceptsRepoURL(t *testing.T) {
+	fake := &fakeGitHub{searchRules: []searchRule{{match: "repo:o/r", items: []github.Issue{issue("o/r", 1, "Free", daysAgo(1))}}}}
+	res, err := Run(context.Background(), fake.client(t), Query{Scopes: []string{"https://github.com/o/r/"}}, testNow, Options{})
+	if err != nil {
+		t.Fatalf("Run: %v", err)
+	}
+	if len(res.Candidates) != 1 || !strings.HasPrefix(fake.searchQueries[0], "repo:o/r ") {
+		t.Errorf("queries = %v, candidates = %d, want repo:o/r and 1", fake.searchQueries, len(res.Candidates))
 	}
 }
 

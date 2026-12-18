@@ -253,6 +253,33 @@ func text(s string, st lipgloss.Style) cell {
 	}
 }
 
+// claimNote is the muted note after a Find title when someone said in a
+// comment that they would work on the issue: "claim comment 2d", or "".
+func claimNote(c check.Report, now time.Time) string {
+	if t := c.LastClaimComment(); !t.IsZero() {
+		return "claim comment " + textfmt.Age(now, t)
+	}
+	return ""
+}
+
+// minHintTitle is how much of a title a hint may leave visible; below it the
+// hint is dropped so the title stays readable.
+const minHintTitle = 24
+
+// hinted is a title cell followed by a muted hint ("claim comment 3d ago")
+// when there is room for both: the title keeps at least minHintTitle cells
+// (or all of itself, when shorter), and the hint is dropped first.
+func hinted(title, hint string, st, hintSt lipgloss.Style) cell {
+	return func(w int, right bool) string {
+		tw, hw := ansi.StringWidth(title), ansi.StringWidth(hint)+colGap
+		if hint == "" || w-hw < min(tw, minHintTitle) {
+			return text(title, st)(w, right)
+		}
+		t := min(tw, w-hw)
+		return st.Render(fit(title, t)) + hintSt.Render(fit(strings.Repeat(" ", colGap)+hint, w-t))
+	}
+}
+
 // join renders the visible columns of one line, after a two-cell lead.
 func join(lead string, cols []column, cells []cell) string {
 	parts := make([]string, 0, len(cols))
@@ -379,7 +406,7 @@ func (d *rowDelegate) Render(w io.Writer, m list.Model, index int, item list.Ite
 		if d.labelsW > 0 {
 			cells = append(cells, text(labelsText(c.Labels), th.labels))
 		}
-		cells = append(cells, title(c.Title))
+		cells = append(cells, hinted(textfmt.OneLine(c.Title), claimNote(c, now), titleStyle, th.muted))
 
 	case watchItem:
 		e := v.e

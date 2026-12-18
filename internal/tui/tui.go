@@ -286,7 +286,6 @@ type model struct {
 	watchProgBar progress.Model
 	help         help.Model
 
-	findFreeOnly     bool // client-side toggle on Find: show only FREE issues
 	noTokenDismissed bool // user dismissed the first-run no-token banner
 
 	status    string // transient message shown in the footer
@@ -841,7 +840,6 @@ func (m *model) ensureFind() tea.Cmd {
 // remembers the line as a recent search.
 func (m *model) runSearch(line string, q find.Query) tea.Cmd {
 	m.query, m.queryLine = q, line
-	m.findFreeOnly = false
 	m.startLine, m.startErr = "", ""
 	m.findRes = find.Result{}
 	m.findLoad = loadState{}
@@ -1065,20 +1063,7 @@ func (m *model) onFindLoaded(msg findLoaded) tea.Cmd {
 	}
 	m.findLoad.loaded, m.findLoad.err = true, nil
 	m.findRes = msg.res
-	return route(tabFind, setItems(&m.findList, &m.th, m.src.Now, m.findDisplayItems()))
-}
-
-func (m *model) findDisplayItems() []list.Item {
-	if !m.findFreeOnly {
-		return issueItems(m.findRes.Candidates)
-	}
-	var free []check.Report
-	for _, c := range m.findRes.Candidates {
-		if c.Verdict == check.Free {
-			free = append(free, c)
-		}
-	}
-	return issueItems(free)
+	return route(tabFind, setItems(&m.findList, &m.th, m.src.Now, issueItems(m.findRes.Candidates)))
 }
 
 // route makes the result of cmd return to the list of tab t.
@@ -1147,9 +1132,6 @@ func (m *model) onKey(msg tea.KeyPressMsg) tea.Cmd {
 		return m.refresh()
 	case key.Matches(msg, k.retryFailed):
 		return m.retryFailed()
-	case key.Matches(msg, k.freeOnly) && top == nil && m.tab == tabFind && m.findLoad.loaded && !m.queryFreeOnly():
-		m.findFreeOnly = !m.findFreeOnly
-		return route(tabFind, setItems(&m.findList, &m.th, m.src.Now, m.findDisplayItems()))
 	case key.Matches(msg, k.dismiss) && top == nil && m.tab == tabFind && m.stateOf(tabFind) == stateNoQuery && m.opts.NoToken && !m.noTokenDismissed:
 		m.noTokenDismissed = true
 		return nil
@@ -1188,10 +1170,6 @@ func (m *model) onKey(msg tea.KeyPressMsg) tea.Cmd {
 		return cmd
 	}
 	return nil
-}
-
-func (m *model) queryFreeOnly() bool {
-	return len(m.query.Want) == 1 && m.query.Want[0] == check.Free
 }
 
 func (m *model) quit() tea.Cmd {

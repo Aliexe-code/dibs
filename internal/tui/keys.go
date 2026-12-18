@@ -17,7 +17,6 @@ type keyMap struct {
 	open, copy             key.Binding
 	refresh                key.Binding
 	retryFailed            key.Binding // F: re-check the Find issues that failed
-	freeOnly               key.Binding // f: toggle showing only FREE issues on Find
 	recheck                key.Binding // c: re-run check on an issue
 	rules, health          key.Binding // r, h: repo drill-down
 	watchAll               key.Binding // a: show all current issues on the Watch tab
@@ -54,7 +53,6 @@ func newKeyMap() keyMap {
 		copy:        key.NewBinding(key.WithKeys("y"), key.WithHelp("y", "copy")),
 		refresh:     key.NewBinding(key.WithKeys("R"), key.WithHelp("R", "refresh")),
 		retryFailed: key.NewBinding(key.WithKeys("F"), key.WithHelp("F", "retry failed")),
-		freeOnly:    key.NewBinding(key.WithKeys("f"), key.WithHelp("f", "free only")),
 		enter:       key.NewBinding(key.WithKeys("enter"), key.WithHelp("enter", "details")),
 		back:        key.NewBinding(key.WithKeys("esc", "q"), key.WithHelp("esc", "back")),
 		help:        key.NewBinding(key.WithKeys("?"), key.WithHelp("?", "help")),
@@ -215,11 +213,11 @@ func (k keyMap) helpFor(c helpCtx) helpSet {
 	if c == helpFind || c == helpFindFailed {
 		// The Find list also carries s and S (see model.helpSet), so the keys that
 		// matter most come first and a narrow window cuts the tail.
-		h.short = []key.Binding{enter, k.open, k.gotoTarget, k.rules, k.filter, k.refresh, k.help, k.quit, k.freeOnly, k.copy}
-		h.full[2] = []key.Binding{k.open, k.copy, k.filter, k.freeOnly}
+		h.short = []key.Binding{enter, k.open, k.gotoTarget, k.rules, k.filter, k.refresh, k.help, k.quit, k.copy}
+		h.full[2] = []key.Binding{k.open, k.copy, k.filter}
 	}
 	if c == helpFindFailed {
-		h.short = []key.Binding{enter, k.open, k.gotoTarget, k.rules, k.filter, k.refresh, k.retryFailed, k.help, k.quit, k.freeOnly, k.copy}
+		h.short = []key.Binding{enter, k.open, k.gotoTarget, k.rules, k.filter, k.refresh, k.retryFailed, k.help, k.quit, k.copy}
 		h.full[4] = []key.Binding{k.refresh, k.retryFailed, k.help, k.quit}
 	}
 	return h

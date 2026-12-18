@@ -335,10 +335,24 @@ func (m *model) issueLines(r check.Report, inner int) []string {
 	}
 	for _, c := range r.Claims {
 		s := fmt.Sprintf("%s via %s, since %s, last active %s", m.th.repo.Render("@"+c.User), c.Via, c.Since.Format("2006-01-02"), textfmt.Ago(now, c.LastActivity))
-		if c.Stale {
+		switch {
+		case c.Via == "comment":
+			s += "  " + m.th.muted.Render("comment only")
+		case c.Stale:
 			s += "  " + m.th.unknown.Bold(true).Render("STALE")
 		}
 		lines = append(lines, m.indented(s, inner))
+	}
+	if len(r.Commits) > 0 {
+		lines = append(lines, "", m.heading(fmt.Sprintf("Commits (%d)", len(r.Commits))))
+		for _, c := range r.Commits {
+			sha := c.SHA
+			if len(sha) > 7 {
+				sha = sha[:7]
+			}
+			s := fmt.Sprintf("%s %s, %s", m.th.repo.Render(sha), m.th.repo.Render("@"+c.Actor), textfmt.Ago(now, c.At))
+			lines = append(lines, m.indented(s, inner))
+		}
 	}
 	lines = append(lines, "", m.heading(fmt.Sprintf("Linked PRs (%d)", len(r.LinkedPRs))))
 	if len(r.LinkedPRs) == 0 {
@@ -480,7 +494,7 @@ func verdictStyle(v check.Verdict, th *theme) lipgloss.Style {
 	switch v {
 	case check.Free:
 		return th.ok.Bold(true)
-	case check.StaleClaim, check.MaybeFixed, check.Tracking:
+	case check.MaybeFixed, check.Tracking:
 		return th.unknown.Bold(true)
 	}
 	return th.err.Bold(true)

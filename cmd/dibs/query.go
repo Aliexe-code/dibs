@@ -10,7 +10,6 @@ import (
 	"strings"
 	"time"
 
-	"github.com/Aliexe-code/dibs/internal/check"
 	"github.com/Aliexe-code/dibs/internal/find"
 )
 
@@ -117,7 +116,7 @@ func firstLine(s string) string {
 
 // formatQueryLine is the inverse of parseQueryLine (without --limit): scopes
 // first, then --label for each label, --text, --days (if > 0), --stale-days (if
-// not the default 21), --free-only. Values that need it are double-quoted
+// not the default 21). --free-only is a no-op and is never written. Values that need it are double-quoted
 // ("good first issue"), with \ and " escaped. parseQueryLine(formatQueryLine(q), q.Limit) == q.
 func formatQueryLine(q find.Query) string {
 	var parts []string
@@ -135,9 +134,6 @@ func formatQueryLine(q find.Query) string {
 	}
 	if days := int(q.StaleAfter / (24 * time.Hour)); q.StaleAfter > 0 && days != defaultStaleDays {
 		parts = append(parts, "--stale-days", fmt.Sprint(days))
-	}
-	if len(q.Want) == 1 && q.Want[0] == check.Free {
-		parts = append(parts, "--free-only")
 	}
 	return strings.Join(parts, " ")
 }

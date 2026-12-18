@@ -3,7 +3,7 @@
   ╭──────────────────────────────────────────────────────────────────────────────────────────────╮
   │  search   org:x --nope                                                                       │
   │ flag provided but not defined: -nope                                                         │
-  │ flags: --label "..."  --text "..."  --days N  --stale-days N  --free-only  --limit N         │
+  │ flags: --label "..."  --text "..."  --days N  --stale-days N  --limit N                      │
   ╰──────────────────────────────────────────────────────────────────────────────────────────────╯
 
   Saved and recent searches will show up here.

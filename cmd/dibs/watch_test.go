@@ -221,12 +221,10 @@ func TestRunWatchSharedFlagsReachQuery(t *testing.T) {
 	fake := &fakeFindGitHub{
 		items: []github.Issue{
 			cliIssue("o/r", 1, "Free bug", 72*time.Hour),
-			cliIssue("o/r", 2, "Stale claimed bug", 50*24*time.Hour),
-		},
-		comments: map[string][]github.Comment{
-			"o/r#2": {cliComment("carol", "I'll take this", 40*24*time.Hour)},
+			cliIssue("o/r", 2, "Assigned bug", 50*24*time.Hour),
 		},
 	}
+	fake.items[1].Assignees = []github.User{{Login: "carol", Type: "User"}}
 	fake.use(t)
 	statePath := filepath.Join(t.TempDir(), "state.json")
 
@@ -235,8 +233,8 @@ func TestRunWatchSharedFlagsReachQuery(t *testing.T) {
 	if err := run(context.Background(), args, &out, &errOut); err != nil {
 		t.Fatalf("run(watch ...): %v (stderr: %s)", err, errOut.String())
 	}
-	if !strings.Contains(out.String(), "Free bug") || strings.Contains(out.String(), "Stale claimed bug") {
-		t.Errorf("--free-only output wrong:\n%s", out.String())
+	if !strings.Contains(out.String(), "Free bug") || strings.Contains(out.String(), "Assigned bug") {
+		t.Errorf("output wrong:\n%s", out.String())
 	}
 	fake.mu.Lock()
 	got := append([]string(nil), fake.queries...)

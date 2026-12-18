@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 
 // Package find lists open issues that are actually free to work on, across
-// one or more repositories or organisations.
+// one or more repositories or organisations. By default it keeps only FREE
+// issues (see package check), newest opened first.
 package find
 
 import (
@@ -19,13 +20,13 @@ import (
 
 // Query describes a find search.
 type Query struct {
-	Scopes     []string        // "owner/repo", "org:owner", or bare "owner" (treated as org:owner)
+	Scopes     []string        // "owner/repo", "org:owner", bare "owner" (treated as org:owner), or a github.com URL of either
 	Labels     []string        // OR-ed: label:"a","b"
 	Text       string          // extra search terms, appended verbatim
 	Days       int             // >0: only issues updated in the last N days (updated:>=YYYY-MM-DD from now)
 	Limit      int             // max candidates returned; <=0 means 20
 	StaleAfter time.Duration   // passed to check.Evaluate; 0 means check.DefaultStaleAfter
-	Want       []check.Verdict // verdicts to keep; empty means {check.Free, check.StaleClaim}
+	Want       []check.Verdict // verdicts to keep; empty means {check.Free}
 }
 
 // Result is the outcome of a find search.
@@ -42,9 +43,46 @@ type Result struct {
 
 var ownerOrRepoName = regexp.MustCompile(`^[\w.-]+$`)
 
+// NormalizeScope turns a pasted github.com address into a scope: a repository
+// URL ("https://github.com/owner/repo", with or without a trailing slash,
+// ".git", or a deeper path such as "/issues") becomes "owner/repo"; an owner
+// URL ("https://github.com/owner", ".../orgs/owner") becomes "owner"; an SSH
+// remote ("git@github.com:owner/repo.git") becomes "owner/repo". Anything else
+// is returned trimmed and otherwise unchanged, for renderScope to validate.
+func NormalizeScope(scope string) string {
+	s := strings.TrimSpace(scope)
+	rest, ok := strings.CutPrefix(s, "git@github.com:")
+	if !ok {
+		rest = strings.TrimPrefix(strings.TrimPrefix(s, "https://"), "http://")
+		rest = strings.TrimPrefix(rest, "www.")
+		if rest, ok = strings.CutPrefix(rest, "github.com/"); !ok {
+			return s
+		}
+	}
+	if i := strings.IndexAny(rest, "?#"); i >= 0 {
+		rest = rest[:i]
+	}
+	parts := strings.Split(strings.Trim(rest, "/"), "/")
+	if len(parts) >= 2 && parts[0] == "orgs" {
+		parts = parts[1:2]
+	}
+	if len(parts) > 2 {
+		parts = parts[:2]
+	}
+	if len(parts) == 2 {
+		parts[1] = strings.TrimSuffix(parts[1], ".git")
+	}
+	for _, p := range parts {
+		if !ownerOrRepoName.MatchString(p) {
+			return s
+		}
+	}
+	return strings.Join(parts, "/")
+}
+
 // renderScope validates a scope and renders it as a search qualifier.
 func renderScope(scope string) (string, error) {
-	s := strings.TrimSpace(scope)
+	s := NormalizeScope(scope)
 	switch {
 	case s == "":
 		return "", fmt.Errorf("invalid scope %q: want owner/repo, org:owner, or owner", scope)
@@ -245,7 +283,6 @@ func wantedVerdicts(q Query) map[check.Verdict]bool {
 	want := map[check.Verdict]bool{}
 	if len(q.Want) == 0 {
 		want[check.Free] = true
-		want[check.StaleClaim] = true
 		return want
 	}
 	for _, v := range q.Want {
@@ -286,9 +323,10 @@ func IsNew(r check.Report, now time.Time) bool {
 }
 
 // Rank orders reports the way dibs shows them, in the CLI and the TUI alike:
-// FREE first, then STALE-CLAIM, then anything else; inside a verdict the most
-// recently opened issue first, because a fresh issue is the one most likely
-// still free. Ties go to the most recent activity, then repo and number.
+// FREE first, then anything else (only seen when Query.Want asks for it);
+// inside that the most recently opened issue first, because a fresh issue is
+// the one most likely still free. Ties go to the most recent activity, then
+// repo and number.
 func Rank(cands []check.Report) {
 	sort.SliceStable(cands, func(i, j int) bool {
 		a, b := cands[i], cands[j]
@@ -422,16 +460,12 @@ func Retry(ctx context.Context, c *github.Client, prev Result, q Query, now time
 	return res, nil
 }
 
-// verdictRank orders FREE first, then STALE-CLAIM, then anything else.
+// verdictRank orders FREE first, then anything else.
 func verdictRank(v check.Verdict) int {
-	switch v {
-	case check.Free:
+	if v == check.Free {
 		return 0
-	case check.StaleClaim:
-		return 1
-	default:
-		return 2
 	}
+	return 1
 }
 
 // Summary describes a search in one line: how many issues were scanned, kept
