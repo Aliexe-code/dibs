@@ -34,6 +34,9 @@ type fakes struct {
 	rulesCalls  []string
 	healthCalls []string
 	findFn      func(call int) (find.Result, error)
+	findProg    func(progress func(find.Progress)) // nil: no progress; called inside Find
+	retryCalls  []find.Result                      // the previous result of every RetryFind call
+	retryFn     func(call int, prev find.Result) (find.Result, error)
 	checkFn     func(call int, ref github.IssueRef) (check.Report, error)
 	rulesFn     func(call int, repo string) (rules.Report, error)
 	healthFn    func(call int, repo string) (health.Report, error)
@@ -42,15 +45,28 @@ type fakes struct {
 // all is sources() with Find, Check, Rules and Health wired as well.
 func (f *fakes) all() Sources {
 	src := f.sources()
-	src.Find = func(context.Context) (find.Result, error) {
+	src.Find = func(_ context.Context, progress func(find.Progress)) (find.Result, error) {
 		f.mu.Lock()
 		f.findCalls++
-		call, fn := f.findCalls, f.findFn
+		call, fn, prog := f.findCalls, f.findFn, f.findProg
 		f.mu.Unlock()
+		if prog != nil {
+			prog(progress)
+		}
 		if fn != nil {
 			return fn(call)
 		}
 		return sampleFind(), nil
+	}
+	src.RetryFind = func(_ context.Context, prev find.Result) (find.Result, error) {
+		f.mu.Lock()
+		f.retryCalls = append(f.retryCalls, prev)
+		call, fn := len(f.retryCalls), f.retryFn
+		f.mu.Unlock()
+		if fn != nil {
+			return fn(call, prev)
+		}
+		return recovered(prev), nil
 	}
 	src.Check = func(_ context.Context, ref github.IssueRef) (check.Report, error) {
 		f.mu.Lock()
@@ -95,6 +111,12 @@ func (f *fakes) healthRepos() []string {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	return append([]string(nil), f.healthCalls...)
+}
+
+func (f *fakes) numRetries() int {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return len(f.retryCalls)
 }
 
 func (f *fakes) numFind() int {
@@ -289,4 +311,28 @@ func sampleHealth(repo string) health.Report {
 func mineLoadedFor(m *model) tea.Msg {
 	m.loadMine() // starts a load; its command is not run, the message is built by hand
 	return mineLoaded{seq: m.seq, rep: sampleReport()}
+}
+
+// failedFind is sampleFind with two issues whose details could not be fetched.
+func failedFind() find.Result {
+	r := sampleFind()
+	r.Errors = 2
+	r.Failed = []find.FailedIssue{
+		{Repo: "etcd-io/bbolt", Number: 12, URL: "https://github.com/etcd-io/bbolt/issues/12", Err: "github: GET timeline: 502 Bad Gateway"},
+		{Repo: "etcd-io/etcd", Number: 7, URL: "https://github.com/etcd-io/etcd/issues/7", Err: "not found"},
+	}
+	return r
+}
+
+// recovered is prev with every failure fixed: the failed issues are gone and a
+// new candidate "recovered-issue" is listed.
+func recovered(prev find.Result) find.Result {
+	res := prev
+	res.Candidates = append(append([]check.Report(nil), prev.Candidates...), check.Report{
+		Repo: "etcd-io/bbolt", Number: 12, Title: "recovered-issue", URL: "https://github.com/etcd-io/bbolt/issues/12",
+		Verdict: check.Free, LastActivity: fixedNow.Add(-time.Hour), Created: fixedNow.Add(-48 * time.Hour),
+	})
+	res.Failed, res.Errors = []find.FailedIssue{}, 0
+	res.Scanned += len(prev.Failed)
+	return res
 }

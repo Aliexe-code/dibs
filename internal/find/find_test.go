@@ -72,6 +72,10 @@ type fakeGitHub struct {
 	comments     map[string][]github.Comment       // key "owner/repo#n"
 	timelineFail map[string]bool                   // key "owner/repo#n"
 	commentsFail map[string]bool                   // key "owner/repo#n"
+	// timelineFlaky: the first N timeline requests for the key answer 502, then it works.
+	timelineFlaky map[string]int // key "owner/repo#n"
+	// timelineGone: the timeline of the key always answers 404.
+	timelineGone map[string]bool // key "owner/repo#n"
 }
 
 type searchRule struct {
@@ -120,7 +124,17 @@ func (f *fakeGitHub) handle(w http.ResponseWriter, r *http.Request) {
 		}
 		f.timelineHits[key]++
 		fail := f.timelineFail[key]
+		flaky := f.timelineFlaky[key] >= f.timelineHits[key] && f.timelineFlaky[key] > 0
+		gone := f.timelineGone[key]
 		f.mu.Unlock()
+		if gone {
+			http.Error(w, `{"message":"Not Found"}`, http.StatusNotFound)
+			return
+		}
+		if flaky {
+			http.Error(w, `{"message":"Bad Gateway"}`, http.StatusBadGateway)
+			return
+		}
 		if fail {
 			http.Error(w, `{"message":"Server Error"}`, http.StatusInternalServerError)
 			return
@@ -173,7 +187,7 @@ func TestRunFreeIssue(t *testing.T) {
 	}
 	c := fake.client(t)
 
-	res, err := Run(context.Background(), c, Query{Scopes: []string{"o/r"}}, testNow)
+	res, err := Run(context.Background(), c, Query{Scopes: []string{"o/r"}}, testNow, Options{})
 	if err != nil {
 		t.Fatalf("Run: %v", err)
 	}
@@ -222,7 +236,7 @@ func TestRunQueryLabelsDaysText(t *testing.T) {
 		Labels: []string{"help wanted", "good first issue"},
 		Text:   "panic crash",
 		Days:   30,
-	}, testNow)
+	}, testNow, Options{})
 	if err != nil {
 		t.Fatalf("Run: %v", err)
 	}
@@ -240,7 +254,7 @@ func TestRunBareScopeIsOrg(t *testing.T) {
 	}
 	c := fake.client(t)
 
-	res, err := Run(context.Background(), c, Query{Scopes: []string{"etcd-io"}}, testNow)
+	res, err := Run(context.Background(), c, Query{Scopes: []string{"etcd-io"}}, testNow, Options{})
 	if err != nil {
 		t.Fatalf("Run: %v", err)
 	}
@@ -261,7 +275,7 @@ func TestRunOrgScopeKept(t *testing.T) {
 	}
 	c := fake.client(t)
 
-	_, err := Run(context.Background(), c, Query{Scopes: []string{"org:x"}}, testNow)
+	_, err := Run(context.Background(), c, Query{Scopes: []string{"org:x"}}, testNow, Options{})
 	if err != nil {
 		t.Fatalf("Run: %v", err)
 	}
@@ -292,7 +306,7 @@ func TestRunFiltering(t *testing.T) {
 	}
 	c := fake.client(t)
 
-	res, err := Run(context.Background(), c, Query{Scopes: []string{"o/r"}}, testNow)
+	res, err := Run(context.Background(), c, Query{Scopes: []string{"o/r"}}, testNow, Options{})
 	if err != nil {
 		t.Fatalf("Run: %v", err)
 	}
@@ -344,7 +358,7 @@ func TestRunWantFreeOnly(t *testing.T) {
 	res, err := Run(context.Background(), c, Query{
 		Scopes: []string{"o/r"},
 		Want:   []check.Verdict{check.Free},
-	}, testNow)
+	}, testNow, Options{})
 	if err != nil {
 		t.Fatalf("Run: %v", err)
 	}
@@ -376,7 +390,7 @@ func TestRunWantClaimed(t *testing.T) {
 	res, err := Run(context.Background(), c, Query{
 		Scopes: []string{"o/r"},
 		Want:   []check.Verdict{check.Claimed},
-	}, testNow)
+	}, testNow, Options{})
 	if err != nil {
 		t.Fatalf("Run: %v", err)
 	}
@@ -418,7 +432,7 @@ func candidateNumbers(res Result) []int {
 func TestRunSorting(t *testing.T) {
 	c := sortingFake().client(t)
 
-	res, err := Run(context.Background(), c, Query{Scopes: []string{"o/r"}}, testNow)
+	res, err := Run(context.Background(), c, Query{Scopes: []string{"o/r"}}, testNow, Options{})
 	if err != nil {
 		t.Fatalf("Run: %v", err)
 	}
@@ -440,7 +454,7 @@ func TestRunSorting(t *testing.T) {
 func TestRunLimitTruncates(t *testing.T) {
 	c := sortingFake().client(t)
 
-	res, err := Run(context.Background(), c, Query{Scopes: []string{"o/r"}, Limit: 2}, testNow)
+	res, err := Run(context.Background(), c, Query{Scopes: []string{"o/r"}, Limit: 2}, testNow, Options{})
 	if err != nil {
 		t.Fatalf("Run: %v", err)
 	}
@@ -464,7 +478,7 @@ func TestRunLimitDefaultIs20(t *testing.T) {
 	fake := &fakeGitHub{searchRules: []searchRule{{match: "repo:o/r", items: items}}}
 	c := fake.client(t)
 
-	res, err := Run(context.Background(), c, Query{Scopes: []string{"o/r"}}, testNow)
+	res, err := Run(context.Background(), c, Query{Scopes: []string{"o/r"}}, testNow, Options{})
 	if err != nil {
 		t.Fatalf("Run: %v", err)
 	}
@@ -494,7 +508,7 @@ func TestRunStaleAfter(t *testing.T) {
 	res, err := Run(context.Background(), c, Query{
 		Scopes:     []string{"o/r"},
 		StaleAfter: 7 * 24 * time.Hour,
-	}, testNow)
+	}, testNow, Options{})
 	if err != nil {
 		t.Fatalf("Run: %v", err)
 	}
@@ -514,7 +528,7 @@ func TestRunDeduplicatesAcrossScopes(t *testing.T) {
 	}
 	c := fake.client(t)
 
-	res, err := Run(context.Background(), c, Query{Scopes: []string{"o/r", "org:o"}}, testNow)
+	res, err := Run(context.Background(), c, Query{Scopes: []string{"o/r", "org:o"}}, testNow, Options{})
 	if err != nil {
 		t.Fatalf("Run: %v", err)
 	}
@@ -544,7 +558,7 @@ func TestRunFetchFailureSkipsIssue(t *testing.T) {
 	}
 	c := fake.client(t)
 
-	res, err := Run(context.Background(), c, Query{Scopes: []string{"o/r"}}, testNow)
+	res, err := Run(context.Background(), c, Query{Scopes: []string{"o/r"}}, testNow, Options{})
 	if err != nil {
 		t.Fatalf("Run: %v", err)
 	}
@@ -569,7 +583,7 @@ func TestRunBadIssueURLCountsError(t *testing.T) {
 	}
 	c := fake.client(t)
 
-	res, err := Run(context.Background(), c, Query{Scopes: []string{"o/r"}}, testNow)
+	res, err := Run(context.Background(), c, Query{Scopes: []string{"o/r"}}, testNow, Options{})
 	if err != nil {
 		t.Fatalf("Run: %v", err)
 	}
@@ -590,7 +604,7 @@ func TestRunSearchErrorMentionsScope(t *testing.T) {
 	}
 	c := fake.client(t)
 
-	_, err := Run(context.Background(), c, Query{Scopes: []string{"o/r"}}, testNow)
+	_, err := Run(context.Background(), c, Query{Scopes: []string{"o/r"}}, testNow, Options{})
 	if err == nil {
 		t.Fatal("Run: want error for failed search, got nil")
 	}
@@ -616,7 +630,7 @@ func TestRunInvalidScopes(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			fake := &fakeGitHub{}
 			c := fake.client(t)
-			_, err := Run(context.Background(), c, Query{Scopes: tt.scopes}, testNow)
+			_, err := Run(context.Background(), c, Query{Scopes: tt.scopes}, testNow, Options{})
 			if err == nil {
 				t.Fatalf("Run(%v): want error, got nil", tt.scopes)
 			}
@@ -636,7 +650,7 @@ func TestRunEmptySearch(t *testing.T) {
 	}
 	c := fake.client(t)
 
-	res, err := Run(context.Background(), c, Query{Scopes: []string{"o/r"}}, testNow)
+	res, err := Run(context.Background(), c, Query{Scopes: []string{"o/r"}}, testNow, Options{})
 	if err != nil {
 		t.Fatalf("Run: %v", err)
 	}

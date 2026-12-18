@@ -125,8 +125,11 @@ func tuiSources(user string, q find.Query) tui.Sources {
 		Now:     time.Now,
 	}
 	if len(q.Scopes) > 0 {
-		src.Find = func(ctx context.Context) (find.Result, error) {
-			return find.Run(ctx, client, q, time.Now())
+		src.Find = func(ctx context.Context, progress func(find.Progress)) (find.Result, error) {
+			return find.Run(ctx, client, q, time.Now(), find.Options{Progress: progress, Retries: 1})
+		}
+		src.RetryFind = func(ctx context.Context, prev find.Result) (find.Result, error) {
+			return find.Retry(ctx, client, prev, q, time.Now(), find.Options{Retries: 1})
 		}
 	}
 	return src

@@ -70,6 +70,9 @@ func runWatch(ctx context.Context, args []string, stdout, stderr io.Writer) erro
 	notify := fs.Bool("notify", false, "desktop notification for each new issue")
 	stateFlag := fs.String("state", "", "state file remembering announced issues (default: a file under the user cache dir, per query)")
 	asJSON := fs.Bool("json", false, "print one JSON object per new issue (NDJSON)")
+	retryFailed := fs.Int("retry-failed", 1, "retries for an issue whose details failed to load, with backoff")
+	maxRequests := fs.Int64("max-requests", 0, "per poll, start no new API requests after N; work in flight may finish (0 = no cap)")
+	verbose := fs.Bool("verbose", false, "after each poll, print its summary, request count and failed issues to stderr")
 	fs.Usage = func() { fmt.Fprint(stderr, watchHelp); fs.PrintDefaults() }
 
 	scopes, err := parseFlags(fs, args)
@@ -77,7 +80,7 @@ func runWatch(ctx context.Context, args []string, stdout, stderr io.Writer) erro
 		return err
 	}
 	q := buildQuery(scopes)
-	if len(scopes) == 0 || q.StaleAfter <= 0 || *interval < time.Minute {
+	if len(scopes) == 0 || q.StaleAfter <= 0 || *interval < time.Minute || *retryFailed < 0 || *maxRequests < 0 {
 		fs.Usage()
 		return errUsage
 	}
@@ -122,13 +125,29 @@ func runWatch(ctx context.Context, args []string, stdout, stderr io.Writer) erro
 		Polls:            polls,
 		StatePath:        statePath,
 		AnnounceExisting: *all,
+		Find:             find.Options{Retries: *retryFailed, MaxRequests: *maxRequests, Sleep: findSleep},
+	}
+	client := newClient()
+	if *verbose {
+		sent := client.Stats().Sent
+		opts.OnPoll = func(poll int, res find.Result) {
+			now := client.Stats().Sent
+			fmt.Fprintln(stderr, pollLine(poll, res, now-sent))
+			printFailed(stderr, res.Failed)
+			sent = now
+		}
 	}
 	if !*once {
 		opts.OnError = func(err error) {
 			fmt.Fprintf(stderr, "dibs: poll failed: %v\n", err)
 		}
 	}
-	return watch.Run(ctx, newClient(), q, opts, emit)
+	return watch.Run(ctx, client, q, opts, emit)
+}
+
+// pollLine is the --verbose line for one poll: its summary and the requests it used.
+func pollLine(poll int, res find.Result, requests int64) string {
+	return fmt.Sprintf("poll %d: %s · %d requests", poll, res.Summary(), requests)
 }
 
 func printWatchIssue(w io.Writer, rep check.Report) {

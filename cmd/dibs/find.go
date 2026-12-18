@@ -33,8 +33,22 @@ Columns:
   COMMENTS  total comments on the issue
   TITLE     issue title
 
+Issues whose details could not be fetched are listed after the summary
+("failed:") with a short reason; --retry-failed retries them. With
+--max-requests the scan stops at the cap and prints a partial result.
+
 Flags:
 `
+
+// findIsTerminal reports whether stderr may carry the progress line;
+// replaceable in tests.
+var findIsTerminal = isTerminal
+
+// findSleep is the retry backoff sleep; nil means a real sleep. Replaceable in tests.
+var findSleep func(context.Context, time.Duration) error
+
+// clearLine returns to column 0 and erases the line.
+const clearLine = "\r\x1b[K"
 
 // newClient builds the GitHub client; replaceable in tests.
 var newClient = func() *github.Client {
@@ -88,6 +102,8 @@ func runFind(ctx context.Context, args []string, stdout, stderr io.Writer) error
 	buildQuery := addQueryFlags(fs)
 	limit := fs.Int("limit", 20, "max candidates returned")
 	asJSON := fs.Bool("json", false, "print JSON instead of a table")
+	retryFailed := fs.Int("retry-failed", 1, "retries for an issue whose details failed to load, with backoff")
+	maxRequests := fs.Int64("max-requests", 0, "start no new API requests after N and show a partial result; work in flight may finish (0 = no cap)")
 	fs.Usage = func() { fmt.Fprint(stderr, findHelp); fs.PrintDefaults() }
 
 	scopes, err := parseFlags(fs, args)
@@ -96,14 +112,22 @@ func runFind(ctx context.Context, args []string, stdout, stderr io.Writer) error
 	}
 	q := buildQuery(scopes)
 	q.Limit = *limit
-	if len(scopes) == 0 || q.StaleAfter <= 0 {
+	if len(scopes) == 0 || q.StaleAfter <= 0 || *retryFailed < 0 || *maxRequests < 0 {
 		fs.Usage()
 		return errUsage
 	}
 
 	client := newClient()
 	now := time.Now()
-	res, err := find.Run(ctx, client, q, now)
+	opts := find.Options{Retries: *retryFailed, MaxRequests: *maxRequests, Sleep: findSleep}
+	showProgress := findIsTerminal(stderr)
+	if showProgress {
+		opts.Progress = func(p find.Progress) { fmt.Fprint(stderr, clearLine+progressLine(p)) }
+	}
+	res, err := find.Run(ctx, client, q, now, opts)
+	if showProgress {
+		fmt.Fprint(stderr, clearLine)
+	}
 	if err != nil {
 		return err
 	}
@@ -131,6 +155,31 @@ func printFind(w io.Writer, res find.Result, now time.Time) {
 		fmt.Fprintf(w, "  %s\n", cand.URL)
 	}
 	fmt.Fprintln(w, res.Summary())
+	printFailed(w, res.Failed)
+}
+
+// printFailed lists the issues whose details could not be fetched, one per
+// line with a short reason. It prints nothing when there are none.
+func printFailed(w io.Writer, failed []find.FailedIssue) {
+	if len(failed) == 0 {
+		return
+	}
+	fmt.Fprintln(w, "failed:")
+	for _, f := range failed {
+		fmt.Fprintf(w, "  %s#%d  %s\n", f.Repo, f.Number, truncate(f.Err, 80))
+	}
+}
+
+// progressLine renders a scan snapshot as the single updating stderr line.
+func progressLine(p find.Progress) string {
+	var parts []string
+	if p.Scopes > 0 {
+		parts = append(parts, fmt.Sprintf("searched %d/%d scopes", p.ScopesDone, p.Scopes))
+	}
+	parts = append(parts,
+		fmt.Sprintf("checked %d/%d issues", p.Checked, p.Total),
+		fmt.Sprintf("%d requests", p.Requests))
+	return strings.Join(parts, " · ")
 }
 
 // flatTitle flattens a title to one line and truncates it to n runes.

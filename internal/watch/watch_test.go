@@ -73,6 +73,16 @@ type fakeGitHub struct {
 	timelines    map[string][]github.TimelineEvent // key "owner/repo#n"
 	comments     map[string][]github.Comment       // key "owner/repo#n"
 	queries      []string
+	tlStatus     map[string]int // key "owner/repo#n": non-zero HTTP status for its timeline
+}
+
+func (f *fakeGitHub) setTimelineStatus(key string, status int) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if f.tlStatus == nil {
+		f.tlStatus = map[string]int{}
+	}
+	f.tlStatus[key] = status
 }
 
 func (f *fakeGitHub) client(t *testing.T) *github.Client {
@@ -127,7 +137,12 @@ func (f *fakeGitHub) handle(w http.ResponseWriter, r *http.Request) {
 		key := repoNumberKey(r.URL.Path, "/timeline")
 		f.mu.Lock()
 		events := f.timelines[key]
+		status := f.tlStatus[key]
 		f.mu.Unlock()
+		if status != 0 {
+			http.Error(w, `{"message":"Server Error"}`, status)
+			return
+		}
 		if events == nil {
 			events = []github.TimelineEvent{}
 		}
@@ -824,5 +839,125 @@ func TestRunSecondPollOnlyConditionalRequests(t *testing.T) {
 	st := c.Stats()
 	if st.NotModified != int64(second) || st.Sent-afterFirst.Sent != int64(second) || st.Errors != 0 {
 		t.Fatalf("stats = %+v (after first poll %+v), want %d 304s", st, afterFirst, second)
+	}
+}
+
+// A failed issue is not in res.Candidates; it must not be forgotten, or the
+// poll after it recovers would announce it again.
+func TestRunFailedIssueIsNotForgotten(t *testing.T) {
+	fake := &fakeGitHub{items: []github.Issue{
+		issue("o/r", 1, "First bug", daysAgo(5)),
+		issue("o/r", 2, "Second bug", daysAgo(5)),
+	}}
+	c := fake.client(t)
+	statePath := filepath.Join(t.TempDir(), "state.json")
+
+	var seenDuringFailure map[string]string
+	sleeps := 0
+	sleep := func(context.Context, time.Duration) error {
+		sleeps++
+		switch sleeps {
+		case 1:
+			fake.setTimelineStatus("o/r#1", http.StatusBadGateway)
+		case 2:
+			seenDuringFailure = readState(t, statePath).Seen
+			fake.setTimelineStatus("o/r#1", 0)
+		}
+		return nil
+	}
+	var emitted []check.Report
+	err := Run(context.Background(), c, findQuery(), Options{
+		Polls: 3, StatePath: statePath, Now: fixedNow, Sleep: sleep,
+	}, func(rep check.Report) { emitted = append(emitted, rep) })
+	if err != nil {
+		t.Fatalf("Run: %v", err)
+	}
+	if _, ok := seenDuringFailure["https://github.com/o/r/issues/1"]; !ok {
+		t.Errorf("state after the failed poll = %v, want #1 kept", seenDuringFailure)
+	}
+	if len(emitted) != 0 {
+		t.Errorf("emitted = %+v, want nothing: #1 was announced (as baseline) before it failed", emitted)
+	}
+}
+
+// With a partial result every previous entry is kept, because the unchecked
+// issues are simply unknown, not gone.
+func TestRunPartialPollKeepsAllSeen(t *testing.T) {
+	fake := &fakeGitHub{items: []github.Issue{
+		issue("o/r", 1, "First bug", daysAgo(5)),
+		issue("o/r", 2, "Second bug", daysAgo(5)),
+	}}
+	c := fake.client(t)
+	statePath := filepath.Join(t.TempDir(), "state.json")
+	preseedSeen := map[string]time.Time{
+		"https://github.com/o/r/issues/1": daysAgo(1),
+		"https://github.com/o/r/issues/2": daysAgo(1),
+		"https://github.com/o/r/issues/7": daysAgo(1),
+	}
+	data, _ := json.Marshal(state{Version: 1, Seen: preseedSeen})
+	if err := os.WriteFile(statePath, data, 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	var emitted []check.Report
+	err := Run(context.Background(), c, findQuery(), Options{
+		Polls: 1, StatePath: statePath, Now: fixedNow,
+		Find: find.Options{MaxRequests: 1},
+	}, func(rep check.Report) { emitted = append(emitted, rep) })
+	if err != nil {
+		t.Fatalf("Run: %v", err)
+	}
+	if got := readState(t, statePath).Seen; len(got) != 3 {
+		t.Errorf("state = %v, want all 3 previous entries kept after a partial poll", got)
+	}
+	if len(emitted) != 0 {
+		t.Errorf("emitted = %+v, want none (nothing was checked)", emitted)
+	}
+}
+
+func TestRunOnPollGetsEachSuccessfulPoll(t *testing.T) {
+	fake := &fakeGitHub{items: []github.Issue{issue("o/r", 1, "First bug", daysAgo(5))}}
+	c := fake.client(t)
+	sleeps := 0
+	sleep := func(context.Context, time.Duration) error {
+		sleeps++
+		if sleeps == 1 {
+			fake.setSearchStatus(http.StatusUnprocessableEntity) // poll 2 fails
+		} else {
+			fake.setSearchStatus(0)
+		}
+		return nil
+	}
+	type call struct {
+		poll    int
+		scanned int
+	}
+	var calls []call
+	err := Run(context.Background(), c, findQuery(), Options{
+		Polls: 3, Now: fixedNow, Sleep: sleep,
+		OnError: func(error) {},
+		OnPoll:  func(poll int, res find.Result) { calls = append(calls, call{poll, res.Scanned}) },
+	}, nil)
+	if err != nil {
+		t.Fatalf("Run: %v", err)
+	}
+	if len(calls) != 2 || calls[0] != (call{1, 1}) || calls[1] != (call{3, 1}) {
+		t.Errorf("OnPoll calls = %v, want polls 1 and 3 only", calls)
+	}
+}
+
+func TestRunPassesFindOptions(t *testing.T) {
+	fake := &fakeGitHub{items: []github.Issue{issue("o/r", 1, "First bug", daysAgo(5))}}
+	c := fake.client(t)
+	var last find.Progress
+	err := Run(context.Background(), c, findQuery(), Options{
+		Polls: 1, Now: fixedNow,
+		Find: find.Options{Progress: func(p find.Progress) { last = p }},
+	}, nil)
+	if err != nil {
+		t.Fatalf("Run: %v", err)
+	}
+	if last.Checked != 1 || last.Requests == 0 {
+		t.Errorf("progress = %+v, want the Find options to reach find.Run", last)
 	}
 }

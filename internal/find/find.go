@@ -10,11 +10,11 @@ import (
 	"regexp"
 	"sort"
 	"strings"
-	"sync"
 	"time"
 
 	"github.com/Aliexe-code/dibs/internal/check"
 	"github.com/Aliexe-code/dibs/internal/github"
+	"github.com/Aliexe-code/dibs/internal/par"
 )
 
 // Query describes a find search.
@@ -30,11 +30,14 @@ type Query struct {
 
 // Result is the outcome of a find search.
 type Result struct {
-	Candidates []check.Report        `json:"candidates"` // kept issues, sorted, at most Limit
-	Scanned    int                   `json:"scanned"`    // issues evaluated
-	Kept       int                   `json:"kept"`       // issues that passed the filter, before Limit
-	Rejected   map[check.Verdict]int `json:"rejected"`   // count of evaluated issues dropped, by verdict
-	Errors     int                   `json:"errors"`     // issues skipped because fetching their details failed
+	Candidates []check.Report        `json:"candidates"`          // kept issues, sorted, at most Limit
+	Scanned    int                   `json:"scanned"`             // issues evaluated
+	Kept       int                   `json:"kept"`                // issues that passed the filter, before Limit
+	Rejected   map[check.Verdict]int `json:"rejected"`            // count of evaluated issues dropped, by verdict
+	Errors     int                   `json:"errors"`              // issues skipped because fetching their details failed; equals len(Failed)
+	Failed     []FailedIssue         `json:"failed"`              // those issues, sorted by repo then number; never nil
+	Partial    bool                  `json:"partial,omitempty"`   // the request budget stopped the scan
+	Unchecked  int                   `json:"unchecked,omitempty"` // issues found but not checked because of the budget
 }
 
 var ownerOrRepoName = regexp.MustCompile(`^[\w.-]+$`)
@@ -64,8 +67,244 @@ func renderScope(scope string) (string, error) {
 	}
 }
 
+// Options controls how a scan runs, as opposed to what it looks for (Query).
+// The zero value: no progress, no retries, no request budget.
+type Options struct {
+	// Progress is called after each scope search and after each checked
+	// issue. It runs only on Run's own goroutine (the collector), never on a
+	// worker, so a slow callback delays the collector but no request. Nil
+	// means no progress.
+	Progress func(Progress)
+	// Retries is the number of extra attempts for a failed detail fetch
+	// (timeline and comments), with 1s, 2s, 4s... of backoff. 0 means none.
+	Retries int
+	// MaxRequests, when above 0, stops the scan once this many requests were
+	// sent during this Run and returns a partial result. The check happens
+	// before each scope search, issue fetch and retry attempt, so work already
+	// in flight (at most four issues) may overshoot the budget slightly.
+	MaxRequests int64
+	// Sleep waits between retry attempts. Nil means a real, ctx-aware sleep.
+	Sleep func(context.Context, time.Duration) error
+}
+
+// Progress is a snapshot of a running scan. Every field only grows.
+type Progress struct {
+	Scopes, ScopesDone int   // scopes to search, and searched so far
+	Total, Checked     int   // issues found so far, and issues whose check finished (ok or failed)
+	Requests           int64 // requests sent by the client since Run started
+}
+
+// FailedIssue is an issue whose details could not be fetched.
+type FailedIssue struct {
+	Repo   string       `json:"repo"`
+	Number int          `json:"number"`
+	URL    string       `json:"url"`
+	Err    string       `json:"error"` // short reason, one line
+	issue  github.Issue // lets Retry re-check without searching again
+}
+
+// outcome is what one issue's check produced.
+type outcome struct {
+	report  check.Report
+	err     error // non-nil: the details could not be fetched
+	skipped bool  // the request budget stopped the check before it started
+}
+
+// scan carries what one Run (or Retry) needs to check issues.
+type scan struct {
+	c          *github.Client
+	opts       Options
+	now        time.Time
+	staleAfter time.Duration
+	base       int64 // requests already sent when the scan started
+}
+
+func newScan(c *github.Client, q Query, now time.Time, opts Options) *scan {
+	staleAfter := q.StaleAfter
+	if staleAfter == 0 {
+		staleAfter = check.DefaultStaleAfter
+	}
+	return &scan{c: c, opts: opts, now: now, staleAfter: staleAfter, base: c.Stats().Sent}
+}
+
+// sent is the number of requests sent since the scan started.
+func (s *scan) sent() int64 { return s.c.Stats().Sent - s.base }
+
+// exhausted reports whether the request budget is used up.
+func (s *scan) exhausted() bool {
+	return s.opts.MaxRequests > 0 && s.sent() >= s.opts.MaxRequests
+}
+
+// report sends a snapshot to the Progress callback, if any.
+func (s *scan) report(p Progress) {
+	if s.opts.Progress == nil {
+		return
+	}
+	p.Requests = s.sent()
+	s.opts.Progress(p)
+}
+
+func (s *scan) sleep(ctx context.Context, d time.Duration) error {
+	if s.opts.Sleep != nil {
+		return s.opts.Sleep(ctx, d)
+	}
+	t := time.NewTimer(d)
+	defer t.Stop()
+	select {
+	case <-ctx.Done():
+		return ctx.Err()
+	case <-t.C:
+		return nil
+	}
+}
+
+// checkAll checks every issue, at most 4 in flight. Workers send their
+// outcome to the collector (this goroutine), which counts them and reports
+// progress; p carries the scope counts into every snapshot.
+func (s *scan) checkAll(ctx context.Context, issues []github.Issue, p Progress) []outcome {
+	type indexed struct {
+		i int
+		outcome
+	}
+	outs := make([]outcome, len(issues))
+	ch := make(chan indexed, len(issues))
+	go func() {
+		par.ForEach(len(issues), 4, func(i int) {
+			ch <- indexed{i, s.checkOne(ctx, issues[i])}
+		})
+		close(ch)
+	}()
+	p.Total = len(issues)
+	for o := range ch {
+		outs[o.i] = o.outcome
+		p.Checked++
+		s.report(p)
+	}
+	return outs
+}
+
+// checkOne evaluates one issue: it skips it when the budget is used up, and
+// otherwise fetches its details, retrying per Options.Retries.
+func (s *scan) checkOne(ctx context.Context, iss github.Issue) outcome {
+	repo, err := iss.Repo()
+	if err != nil {
+		return outcome{err: err}
+	}
+	if s.exhausted() {
+		return outcome{skipped: true}
+	}
+	for attempt := 0; ; attempt++ {
+		timeline, comments, err := s.details(ctx, repo, iss.Number)
+		if err == nil {
+			return outcome{report: check.Evaluate(repo, iss, timeline, comments, s.now, s.staleAfter)}
+		}
+		if attempt >= s.opts.Retries || ctx.Err() != nil || s.exhausted() {
+			return outcome{err: err}
+		}
+		if s.sleep(ctx, time.Second<<attempt) != nil || s.exhausted() {
+			return outcome{err: err}
+		}
+	}
+}
+
+func (s *scan) details(ctx context.Context, repo string, number int) ([]github.TimelineEvent, []github.Comment, error) {
+	timeline, err := s.c.Timeline(ctx, repo, number)
+	if err != nil {
+		return nil, nil, err
+	}
+	comments, err := s.c.Comments(ctx, repo, number)
+	if err != nil {
+		return nil, nil, err
+	}
+	return timeline, comments, nil
+}
+
+// failedIssue names an issue whose check failed.
+func failedIssue(iss github.Issue, err error) FailedIssue {
+	repo, _ := iss.Repo() // "" when the URL is unparseable, which is the failure itself
+	return FailedIssue{
+		Repo:   repo,
+		Number: iss.Number,
+		URL:    iss.HTMLURL,
+		Err:    strings.Join(strings.Fields(err.Error()), " "),
+		issue:  iss,
+	}
+}
+
+func sortFailed(failed []FailedIssue) {
+	sort.SliceStable(failed, func(i, j int) bool {
+		if failed[i].Repo != failed[j].Repo {
+			return failed[i].Repo < failed[j].Repo
+		}
+		return failed[i].Number < failed[j].Number
+	})
+}
+
+// wantedVerdicts is the set of verdicts q keeps.
+func wantedVerdicts(q Query) map[check.Verdict]bool {
+	want := map[check.Verdict]bool{}
+	if len(q.Want) == 0 {
+		want[check.Free] = true
+		want[check.StaleClaim] = true
+		return want
+	}
+	for _, v := range q.Want {
+		want[v] = true
+	}
+	return want
+}
+
+// fold adds the checked outcomes into res: candidates, Scanned, Rejected and
+// the failures. It returns the indexes of the issues the budget skipped.
+func fold(res *Result, want map[check.Verdict]bool, issues []github.Issue, outs []outcome) (skipped []int) {
+	for i, o := range outs {
+		switch {
+		case o.skipped:
+			skipped = append(skipped, i)
+		case o.err != nil:
+			res.Failed = append(res.Failed, failedIssue(issues[i], o.err))
+		default:
+			res.Scanned++
+			if want[o.report.Verdict] {
+				res.Candidates = append(res.Candidates, o.report)
+			} else {
+				res.Rejected[o.report.Verdict]++
+			}
+		}
+	}
+	return skipped
+}
+
+// sortCandidates orders reports FREE first, then by recent activity, and cuts them to limit.
+func sortCandidates(cands []check.Report, limit int) []check.Report {
+	sort.Slice(cands, func(i, j int) bool {
+		a, b := cands[i], cands[j]
+		if ra, rb := verdictRank(a.Verdict), verdictRank(b.Verdict); ra != rb {
+			return ra < rb
+		}
+		if !a.LastActivity.Equal(b.LastActivity) {
+			return a.LastActivity.After(b.LastActivity)
+		}
+		if a.Repo != b.Repo {
+			return a.Repo < b.Repo
+		}
+		return a.Number < b.Number
+	})
+	if limit <= 0 {
+		limit = 20
+	}
+	if len(cands) > limit {
+		cands = cands[:limit]
+	}
+	return cands
+}
+
 // Run searches the given scopes for issues that are actually free.
-func Run(ctx context.Context, c *github.Client, q Query, now time.Time) (Result, error) {
+//
+// An exhausted request budget (Options.MaxRequests) is not an error: Run
+// returns what it has with Partial set. Detail-fetch failures are listed in
+// Result.Failed; only a failed search or an invalid query returns an error.
+func Run(ctx context.Context, c *github.Client, q Query, now time.Time, opts Options) (Result, error) {
 	if len(q.Scopes) == 0 {
 		return Result{}, fmt.Errorf("find: at least one scope is required")
 	}
@@ -77,11 +316,18 @@ func Run(ctx context.Context, c *github.Client, q Query, now time.Time) (Result,
 		}
 		rendered[i] = r
 	}
+	s := newScan(c, q, now, opts)
+	result := Result{Candidates: []check.Report{}, Rejected: map[check.Verdict]int{}, Failed: []FailedIssue{}}
 
 	// Search each scope once, removing duplicates by html_url.
 	seen := map[string]bool{}
 	var issues []github.Issue
+	p := Progress{Scopes: len(q.Scopes)}
 	for i, scope := range q.Scopes {
+		if s.exhausted() {
+			result.Partial = true
+			break
+		}
 		searchQ := rendered[i] + " is:issue is:open no:assignee -linked:pr"
 		if len(q.Labels) > 0 {
 			searchQ += ` label:"` + strings.Join(q.Labels, `","`) + `"`
@@ -103,89 +349,56 @@ func Run(ctx context.Context, c *github.Client, q Query, now time.Time) (Result,
 			seen[iss.HTMLURL] = true
 			issues = append(issues, iss)
 		}
+		p.ScopesDone++
+		p.Total = len(issues)
+		s.report(p)
 	}
 
-	staleAfter := q.StaleAfter
-	if staleAfter == 0 {
-		staleAfter = check.DefaultStaleAfter
+	skipped := fold(&result, wantedVerdicts(q), issues, s.checkAll(ctx, issues, p))
+	if len(skipped) > 0 {
+		result.Partial = true
+		result.Unchecked = len(skipped)
 	}
-
-	// Fetch timeline and comments for each issue, at most 4 in flight.
-	reports := make([]check.Report, len(issues))
-	failed := make([]bool, len(issues))
-	sem := make(chan struct{}, 4)
-	var wg sync.WaitGroup
-	for i, iss := range issues {
-		wg.Go(func() {
-			sem <- struct{}{}
-			defer func() { <-sem }()
-			repo, err := iss.Repo()
-			if err != nil {
-				failed[i] = true
-				return
-			}
-			timeline, err := c.Timeline(ctx, repo, iss.Number)
-			if err != nil {
-				failed[i] = true
-				return
-			}
-			comments, err := c.Comments(ctx, repo, iss.Number)
-			if err != nil {
-				failed[i] = true
-				return
-			}
-			reports[i] = check.Evaluate(repo, iss, timeline, comments, now, staleAfter)
-		})
-	}
-	wg.Wait()
-
-	want := map[check.Verdict]bool{}
-	if len(q.Want) == 0 {
-		want[check.Free] = true
-		want[check.StaleClaim] = true
-	} else {
-		for _, v := range q.Want {
-			want[v] = true
-		}
-	}
-	result := Result{Candidates: []check.Report{}, Rejected: map[check.Verdict]int{}}
-	for i := range issues {
-		if failed[i] {
-			result.Errors++
-			continue
-		}
-		result.Scanned++
-		rep := reports[i]
-		if want[rep.Verdict] {
-			result.Candidates = append(result.Candidates, rep)
-		} else {
-			result.Rejected[rep.Verdict]++
-		}
-	}
-
-	sort.Slice(result.Candidates, func(i, j int) bool {
-		a, b := result.Candidates[i], result.Candidates[j]
-		if ra, rb := verdictRank(a.Verdict), verdictRank(b.Verdict); ra != rb {
-			return ra < rb
-		}
-		if !a.LastActivity.Equal(b.LastActivity) {
-			return a.LastActivity.After(b.LastActivity)
-		}
-		if a.Repo != b.Repo {
-			return a.Repo < b.Repo
-		}
-		return a.Number < b.Number
-	})
-
+	sortFailed(result.Failed)
+	result.Errors = len(result.Failed)
 	result.Kept = len(result.Candidates)
-	limit := q.Limit
-	if limit <= 0 {
-		limit = 20
-	}
-	if len(result.Candidates) > limit {
-		result.Candidates = result.Candidates[:limit]
-	}
+	result.Candidates = sortCandidates(result.Candidates, q.Limit)
 	return result, nil
+}
+
+// Retry re-checks the issues in prev.Failed with the same query rules and
+// merges the outcome into prev: recovered issues become candidates (or
+// rejections), Failed is replaced by what still fails, Scanned/Kept/Rejected/
+// Errors are updated, and Candidates are re-sorted and cut to q.Limit.
+//
+// It never searches again: it uses the issue kept in each FailedIssue, so
+// prev must come from Run or Retry, not from JSON. Partial and Unchecked are
+// kept from prev. When the request budget stops the retry, the issues it did
+// not reach stay in Failed.
+func Retry(ctx context.Context, c *github.Client, prev Result, q Query, now time.Time, opts Options) (Result, error) {
+	s := newScan(c, q, now, opts)
+	issues := make([]github.Issue, len(prev.Failed))
+	for i, f := range prev.Failed {
+		issues[i] = f.issue
+	}
+	res := prev
+	res.Candidates = append([]check.Report{}, prev.Candidates...)
+	res.Rejected = make(map[check.Verdict]int, len(prev.Rejected))
+	for v, n := range prev.Rejected {
+		res.Rejected[v] = n
+	}
+	res.Failed = []FailedIssue{}
+
+	keptBefore := len(res.Candidates)
+	outs := s.checkAll(ctx, issues, Progress{})
+	for _, i := range fold(&res, wantedVerdicts(q), issues, outs) {
+		res.Failed = append(res.Failed, prev.Failed[i])
+	}
+	sortFailed(res.Failed)
+	res.Errors = len(res.Failed)
+	res.Kept = prev.Kept + len(res.Candidates) - keptBefore
+	res.Candidates = sortCandidates(res.Candidates, q.Limit)
+	return res, nil
 }
 
 // verdictRank orders FREE first, then STALE-CLAIM, then anything else.
@@ -203,7 +416,14 @@ func verdictRank(v check.Verdict) int {
 // Summary describes a search in one line: how many issues were scanned, kept
 // (and shown, when fewer) and dropped by verdict.
 func (r Result) Summary() string {
-	return ScanSummary(r.Scanned, r.Kept, len(r.Candidates), r.Rejected, r.Errors)
+	line := ScanSummary(r.Scanned, r.Kept, len(r.Candidates), r.Rejected, r.Errors)
+	if r.Partial {
+		line += " · partial: request budget reached"
+		if r.Unchecked > 0 {
+			line += fmt.Sprintf(" (%d unchecked)", r.Unchecked)
+		}
+	}
+	return line
 }
 
 // ScanSummary is the one-line summary of a scan, shared by every command that

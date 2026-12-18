@@ -8,6 +8,7 @@ import (
 	"encoding/json"
 	"errors"
 	"flag"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"strconv"
@@ -29,6 +30,7 @@ type fakeFindGitHub struct {
 	items        []github.Issue
 	comments     map[string][]github.Comment // key "owner/repo#n"
 	searchStatus int                         // non-zero: /search/issues fails with this HTTP status
+	timelineFail map[string]int              // key "owner/repo#n": timeline always fails with this HTTP status
 }
 
 func (f *fakeFindGitHub) client(t *testing.T) *github.Client {
@@ -50,6 +52,10 @@ func (f *fakeFindGitHub) client(t *testing.T) *github.Client {
 			w.Header().Set("Content-Type", "application/json")
 			_ = json.NewEncoder(w).Encode(github.SearchResult{TotalCount: len(f.items), Items: f.items})
 		case strings.HasSuffix(r.URL.Path, "/timeline"):
+			if status := f.timelineFail[findKey(r.URL.Path)]; status != 0 {
+				http.Error(w, `{"message":"Server Error"}`, status)
+				return
+			}
 			w.Header().Set("Content-Type", "application/json")
 			_ = json.NewEncoder(w).Encode([]github.TimelineEvent{})
 		case strings.HasSuffix(r.URL.Path, "/comments"):
@@ -278,4 +284,161 @@ func lineContaining(s, sub string) string {
 		}
 	}
 	return ""
+}
+
+func TestProgressLine(t *testing.T) {
+	tests := []struct {
+		p    find.Progress
+		want string
+	}{
+		{find.Progress{Scopes: 3, ScopesDone: 2, Total: 120, Checked: 37, Requests: 85},
+			"searched 2/3 scopes · checked 37/120 issues · 85 requests"},
+		{find.Progress{Scopes: 1, ScopesDone: 1, Total: 0, Checked: 0, Requests: 1},
+			"searched 1/1 scopes · checked 0/0 issues · 1 requests"},
+		{find.Progress{Total: 2, Checked: 1, Requests: 4},
+			"checked 1/2 issues · 4 requests"},
+	}
+	for _, tt := range tests {
+		if got := progressLine(tt.p); got != tt.want {
+			t.Errorf("progressLine(%+v) = %q, want %q", tt.p, got, tt.want)
+		}
+	}
+}
+
+func TestRunFindNoProgressWhenStderrIsNotATerminal(t *testing.T) {
+	fake := &fakeFindGitHub{items: []github.Issue{cliIssue("o/r", 1, "Bug", 72*time.Hour)}}
+	fake.use(t)
+	var out, errOut bytes.Buffer
+	if err := run(context.Background(), []string{"find", "o/r"}, &out, &errOut); err != nil {
+		t.Fatalf("run: %v", err)
+	}
+	if errOut.Len() != 0 {
+		t.Errorf("stderr = %q, want nothing when it is not a terminal", errOut.String())
+	}
+}
+
+func TestRunFindProgressOnTerminal(t *testing.T) {
+	fake := &fakeFindGitHub{items: []github.Issue{
+		cliIssue("o/r", 1, "Bug", 72*time.Hour),
+		cliIssue("o/r", 2, "Other bug", 72*time.Hour),
+	}}
+	fake.use(t)
+	old := findIsTerminal
+	findIsTerminal = func(io.Writer) bool { return true }
+	t.Cleanup(func() { findIsTerminal = old })
+
+	var out, errOut bytes.Buffer
+	if err := run(context.Background(), []string{"find", "o/r"}, &out, &errOut); err != nil {
+		t.Fatalf("run: %v", err)
+	}
+	got := errOut.String()
+	for _, want := range []string{"\r\x1b[Ksearched 1/1 scopes", "checked 2/2 issues"} {
+		if !strings.Contains(got, want) {
+			t.Errorf("stderr = %q, missing %q", got, want)
+		}
+	}
+	if !strings.HasSuffix(got, "\r\x1b[K") {
+		t.Errorf("stderr = %q, want the progress line cleared at the end", got)
+	}
+	if strings.Contains(out.String(), "\x1b") {
+		t.Errorf("stdout must not carry progress escapes: %q", out.String())
+	}
+}
+
+func TestRunFindFailedList(t *testing.T) {
+	fake := &fakeFindGitHub{
+		items: []github.Issue{
+			cliIssue("o/r", 1, "Good bug", 72*time.Hour),
+			cliIssue("o/r", 12, "Broken one", 72*time.Hour),
+		},
+		timelineFail: map[string]int{"o/r#12": http.StatusBadGateway},
+	}
+	fake.use(t)
+	var out, errOut bytes.Buffer
+	if err := run(context.Background(), []string{"find", "--retry-failed", "0", "o/r"}, &out, &errOut); err != nil {
+		t.Fatalf("run: %v", err)
+	}
+	s := out.String()
+	i := strings.Index(s, "errors 1\nfailed:\n  o/r#12  ")
+	if i < 0 || !strings.Contains(s[i:], "502") {
+		t.Errorf("output lacks the failed list after the summary:\n%s", s)
+	}
+}
+
+func TestRunFindFailedReasonTruncated(t *testing.T) {
+	long := strings.Repeat("x", 200)
+	var buf bytes.Buffer
+	printFind(&buf, find.Result{Failed: []find.FailedIssue{{Repo: "o/r", Number: 3, Err: long}}, Errors: 1}, time.Now())
+	line := lineContaining(buf.String(), "o/r#3")
+	if want := "  o/r#3  " + strings.Repeat("x", 79) + "…"; line != want {
+		t.Errorf("failed line = %q, want %q", line, want)
+	}
+}
+
+func TestRunFindRetryFailedFlag(t *testing.T) {
+	fake := &fakeFindGitHub{
+		items:        []github.Issue{cliIssue("o/r", 1, "Broken one", 72*time.Hour)},
+		timelineFail: map[string]int{"o/r#1": http.StatusBadGateway},
+	}
+	fake.use(t)
+	oldSleep := findSleep
+	findSleep = func(context.Context, time.Duration) error { return nil }
+	t.Cleanup(func() { findSleep = oldSleep })
+	var out, errOut bytes.Buffer
+	if err := run(context.Background(), []string{"find", "--retry-failed", "1", "o/r"}, &out, &errOut); err != nil {
+		t.Fatalf("run: %v", err)
+	}
+	fake.mu.Lock()
+	n := fake.requests
+	fake.mu.Unlock()
+	if n != 1+2 { // search, timeline, retried timeline
+		t.Errorf("requests = %d, want 3 (search + 2 timeline attempts)", n)
+	}
+}
+
+func TestRunFindJSONIncludesFailed(t *testing.T) {
+	fake := &fakeFindGitHub{
+		items:        []github.Issue{cliIssue("o/r", 1, "Broken one", 72*time.Hour)},
+		timelineFail: map[string]int{"o/r#1": http.StatusNotFound},
+	}
+	fake.use(t)
+	var out, errOut bytes.Buffer
+	if err := run(context.Background(), []string{"find", "--json", "--retry-failed", "0", "o/r"}, &out, &errOut); err != nil {
+		t.Fatalf("run: %v", err)
+	}
+	var res find.Result
+	if err := json.Unmarshal(out.Bytes(), &res); err != nil {
+		t.Fatalf("decode: %v", err)
+	}
+	if len(res.Failed) != 1 || res.Failed[0].Number != 1 || res.Failed[0].Repo != "o/r" || res.Failed[0].Err == "" {
+		t.Errorf("Failed = %+v, want o/r#1 with a reason", res.Failed)
+	}
+}
+
+func TestRunFindMaxRequestsPartial(t *testing.T) {
+	items := make([]github.Issue, 8)
+	for i := range items {
+		items[i] = cliIssue("o/r", i+1, "Bug", 72*time.Hour)
+	}
+	fake := &fakeFindGitHub{items: items}
+	fake.use(t)
+	var out, errOut bytes.Buffer
+	if err := run(context.Background(), []string{"find", "--max-requests", "3", "o/r"}, &out, &errOut); err != nil {
+		t.Fatalf("run: %v", err)
+	}
+	if !strings.Contains(out.String(), "partial: request budget reached (") {
+		t.Errorf("output lacks the partial note:\n%s", out.String())
+	}
+}
+
+func TestRunFindNegativeFlagsAreUsageErrors(t *testing.T) {
+	for _, args := range [][]string{
+		{"find", "--retry-failed", "-1", "o/r"},
+		{"find", "--max-requests", "-1", "o/r"},
+	} {
+		var out, errOut bytes.Buffer
+		if err := run(context.Background(), args, &out, &errOut); !errors.Is(err, errUsage) {
+			t.Errorf("run(%v) = %v, want usage error", args, err)
+		}
+	}
 }

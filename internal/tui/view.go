@@ -80,6 +80,8 @@ func (m *model) helpSet() helpSet {
 		return m.keys.helpFor(helpIdle)
 	case m.tab == tabReview:
 		return m.keys.helpFor(helpReview)
+	case m.tab == tabFind && m.canRetry():
+		return m.keys.helpFor(helpFindFailed)
 	}
 	return m.keys.helpFor(helpMine)
 }
@@ -94,15 +96,44 @@ func (m *model) statusLine() string {
 	case m.status != "":
 		s = m.th.ok.Render(m.status)
 	case m.busy() && m.hasContent():
-		s = m.spin.View() + m.th.muted.Render(" Refreshing…")
+		s = m.spin.View() + m.th.muted.Render(" Refreshing…"+m.progressSuffix())
 	case m.top() != nil:
 		s = m.scrollHint(m.top())
 	case m.tab == tabFind && m.findLoad.loaded:
-		s = m.th.muted.Render(m.findRes.Summary())
+		s = m.findSummary()
 	case m.tab != tabFind && m.load.loaded && len(m.rep.Notes) > 0:
 		s = m.th.muted.Render("note: " + strings.Join(m.rep.Notes, " · "))
 	}
 	return " " + ansi.Truncate(s, max(m.width-2, 1), "…")
+}
+
+// canRetry reports whether F would re-check some failed issues.
+func (m *model) canRetry() bool {
+	return m.src.RetryFind != nil && len(m.findRes.Failed) > 0
+}
+
+// findSummary is the scan summary, followed by the failure count and the key
+// that retries them. The hint is kept whole when the line is too narrow: the
+// summary is what gets cut.
+func (m *model) findSummary() string {
+	summary := m.findRes.Summary()
+	if n := len(m.findRes.Failed); n > 0 {
+		hint := fmt.Sprintf(" · %d failed", n)
+		if m.src.RetryFind != nil {
+			hint += ", press F to retry them"
+		}
+		summary = ansi.Truncate(summary, max(m.width-2-ansi.StringWidth(hint), 1), "…") + hint
+	}
+	return m.th.muted.Render(summary)
+}
+
+// progressSuffix is " 37/120" while a Find load with known progress is in
+// flight on the Find tab, else "".
+func (m *model) progressSuffix() string {
+	if !m.findLoad.loading || m.tab != tabFind || m.top() != nil || m.findProg.Total == 0 {
+		return ""
+	}
+	return fmt.Sprintf(" %d/%d", m.findProg.Checked, m.findProg.Total)
 }
 
 // hasContent reports whether something is already on screen to refresh, as
@@ -153,6 +184,9 @@ func (m *model) body() string {
 func (m *model) loadingText() string {
 	switch m.tab {
 	case tabFind:
+		if m.findProg.Total > 0 {
+			return fmt.Sprintf("Checking %d/%d…", m.findProg.Checked, m.findProg.Total)
+		}
 		if m.opts.FindQuery != "" {
 			return "Searching " + m.opts.FindQuery + "…"
 		}
