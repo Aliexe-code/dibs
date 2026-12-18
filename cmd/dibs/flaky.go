@@ -93,7 +93,7 @@ func runFlakyIssues(ctx context.Context, args []string, stdout, stderr io.Writer
 	}
 
 	now := time.Now()
-	res, err := flaky.Issues(ctx, findNewClient(), repo, flaky.IssuesOptions{Limit: *limit, FreeOnly: *freeOnly}, now)
+	res, err := flaky.Issues(ctx, newClient(), repo, flaky.IssuesOptions{Limit: *limit, FreeOnly: *freeOnly}, now)
 	if err != nil {
 		return err
 	}

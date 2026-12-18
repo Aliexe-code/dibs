@@ -36,8 +36,8 @@ Columns:
 Flags:
 `
 
-// findNewClient builds the GitHub client; replaceable in tests.
-var findNewClient = func() *github.Client {
+// newClient builds the GitHub client; replaceable in tests.
+var newClient = func() *github.Client {
 	c := github.New(github.TokenFromEnv())
 	// Assign only a non-nil store: a nil *Store in the interface would not be nil.
 	if store, err := cacheOpen(); err == nil && store != nil {
@@ -101,7 +101,7 @@ func runFind(ctx context.Context, args []string, stdout, stderr io.Writer) error
 		return errUsage
 	}
 
-	client := findNewClient()
+	client := newClient()
 	now := time.Now()
 	res, err := find.Run(ctx, client, q, now)
 	if err != nil {

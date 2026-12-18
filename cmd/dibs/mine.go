@@ -47,7 +47,7 @@ func runMine(ctx context.Context, args []string, stdout, stderr io.Writer) error
 	}
 
 	now := time.Now()
-	rep, err := mine.Run(ctx, findNewClient(), mine.Options{User: *user, Limit: *limit}, now)
+	rep, err := mine.Run(ctx, newClient(), mine.Options{User: *user, Limit: *limit}, now)
 	if err != nil {
 		return err
 	}

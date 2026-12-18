@@ -77,9 +77,9 @@ func findKey(path string) string {
 func (f *fakeFindGitHub) use(t *testing.T) {
 	t.Helper()
 	client := f.client(t)
-	old := findNewClient
-	findNewClient = func() *github.Client { return client }
-	t.Cleanup(func() { findNewClient = old })
+	old := newClient
+	newClient = func() *github.Client { return client }
+	t.Cleanup(func() { newClient = old })
 }
 
 func cliIssue(repo string, number int, title string, createdAgo time.Duration) github.Issue {

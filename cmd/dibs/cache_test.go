@@ -130,14 +130,14 @@ func TestCacheOpenFailure(t *testing.T) {
 		t.Error("doctorCacheStats must report the open error")
 	}
 	// A failed open leaves the client without a cache, not with a typed nil.
-	if c := findNewClient(); c.Cache != nil {
+	if c := newClient(); c.Cache != nil {
 		t.Errorf("Cache = %#v, want nil interface", c.Cache)
 	}
 }
 
 func TestFindNewClientAttachesCache(t *testing.T) {
 	useCacheDir(t)
-	if c := findNewClient(); c.Cache == nil {
+	if c := newClient(); c.Cache == nil {
 		t.Fatal("client has no cache")
 	}
 }

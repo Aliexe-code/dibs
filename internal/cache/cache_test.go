@@ -123,6 +123,16 @@ func TestTTLBoundaries(t *testing.T) {
 	}
 }
 
+func TestFutureStoredAtIsNotFresh(t *testing.T) {
+	s, clk := newStore(t)
+	r := resp(clk, `{}`)
+	r.StoredAt = r.StoredAt.Add(time.Hour) // written by a clock that ran ahead
+	s.Store("alice", repoURL, r)
+	if _, fresh, ok := s.Lookup("alice", repoURL); !ok || fresh {
+		t.Fatalf("future StoredAt: ok=%v fresh=%v, want stale but present", ok, fresh)
+	}
+}
+
 func TestRevalidateNeverFresh(t *testing.T) {
 	s, clk := newStore(t)
 	s.Store("alice", issueURL, resp(clk, `[]`))

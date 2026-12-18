@@ -173,7 +173,8 @@ func (s *Store) Lookup(identity, rawURL string) (github.CachedResponse, bool, bo
 	if json.Unmarshal(data, &f) != nil || f.Identity != identity || f.URL != rawURL {
 		return github.CachedResponse{}, false, false
 	}
-	fresh := class == TTL && s.now().Sub(f.Response.StoredAt) < s.TTL
+	age := s.now().Sub(f.Response.StoredAt)
+	fresh := class == TTL && age >= 0 && age < s.TTL // a future StoredAt (clock skew) is not fresh
 	return f.Response, fresh, true
 }
 

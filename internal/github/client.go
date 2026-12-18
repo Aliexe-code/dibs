@@ -47,8 +47,9 @@ type Client struct {
 
 	sent, notModified, fromCache, errCount atomic.Int64
 
-	idOnce   sync.Once
-	identity string // "" after a failed lookup: the cache is bypassed
+	idMu     sync.Mutex
+	identity string    // "" until resolved
+	idFailed time.Time // last failed lookup; the cache is bypassed until a retry succeeds
 }
 
 // CachedResponse is a stored GET response.
@@ -207,22 +208,38 @@ func (c *Client) url(path string, query url.Values) string {
 	return u
 }
 
+// AnonIdentity scopes cache entries of unauthenticated runs. A GitHub login
+// cannot contain ":", so it never collides with a real account.
+const AnonIdentity = ":anon"
+
+// identityRetry is how long a failed identity lookup bypasses the cache before
+// it is tried again, so a transient failure does not disable a long watch.
+const identityRetry = time.Minute
+
 // cacheIdentity returns the identity that scopes cache keys, resolving it once
-// per client. It is "anon" without a token, otherwise the login from GET user.
-// An empty result means the cache must be bypassed.
+// per client: AnonIdentity without a token, otherwise the login from GET user.
+// An empty result means the cache must be bypassed for this request.
 func (c *Client) cacheIdentity(ctx context.Context) string {
-	c.idOnce.Do(func() {
-		if c.Token == "" {
-			c.identity = "anon"
-			return
-		}
-		var u struct {
-			Login string `json:"login"`
-		}
-		if _, err := c.get(WithoutCache(ctx), c.url("user", nil), &u); err == nil {
-			c.identity = u.Login
-		}
-	})
+	c.idMu.Lock()
+	defer c.idMu.Unlock()
+	if c.identity != "" {
+		return c.identity
+	}
+	if c.Token == "" {
+		c.identity = AnonIdentity
+		return c.identity
+	}
+	if !c.idFailed.IsZero() && c.clock().Sub(c.idFailed) < identityRetry {
+		return ""
+	}
+	var u struct {
+		Login string `json:"login"`
+	}
+	if _, err := c.get(WithoutCache(ctx), c.url("user", nil), &u); err != nil || u.Login == "" {
+		c.idFailed = c.clock()
+		return ""
+	}
+	c.identity = u.Login
 	return c.identity
 }
 

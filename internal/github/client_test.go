@@ -374,7 +374,7 @@ func TestCacheIdentity(t *testing.T) {
 	if _, err := anon.Repo(ctx, "o/r"); err != nil {
 		t.Fatal(err)
 	}
-	if fa.lookups[0] != "anon" || s.userHits != 0 {
+	if fa.lookups[0] != AnonIdentity || s.userHits != 0 {
 		t.Fatalf("anon: identity %q, user hits %d", fa.lookups[0], s.userHits)
 	}
 
@@ -404,6 +404,8 @@ func TestCacheBypassedWhenIdentityFails(t *testing.T) {
 	s.userStatus = http.StatusInternalServerError
 	fc := newFakeCache()
 	c := cachedClient(base, fc)
+	t0 := time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)
+	c.now = func() time.Time { return t0 }
 	ctx := context.Background()
 	for range 2 {
 		r, err := c.Repo(ctx, "o/r")
@@ -415,7 +417,22 @@ func TestCacheBypassedWhenIdentityFails(t *testing.T) {
 		t.Fatalf("cache used despite failed identity: lookups=%d stores=%d", len(fc.lookups), fc.stores)
 	}
 	if s.userHits != 1 {
-		t.Fatalf("user hits = %d, want 1 (no retry of the lookup)", s.userHits)
+		t.Fatalf("user hits = %d, want 1 (no retry within a minute)", s.userHits)
+	}
+
+	// The lookup is retried once identityRetry has passed, and the cache comes back.
+	c.now = func() time.Time { return t0.Add(identityRetry - time.Second) }
+	c.Repo(ctx, "o/r")
+	if s.userHits != 1 {
+		t.Fatalf("user hits = %d before identityRetry, want 1", s.userHits)
+	}
+	s.userStatus = 0
+	c.now = func() time.Time { return t0.Add(identityRetry) }
+	if _, err := c.Repo(ctx, "o/r"); err != nil {
+		t.Fatal(err)
+	}
+	if s.userHits != 2 || len(fc.lookups) != 1 || fc.lookups[0] != "alice" {
+		t.Fatalf("after retry: user hits %d, lookups %q", s.userHits, fc.lookups)
 	}
 }
 

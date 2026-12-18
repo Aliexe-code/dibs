@@ -128,7 +128,7 @@ func runWatch(ctx context.Context, args []string, stdout, stderr io.Writer) erro
 			fmt.Fprintf(stderr, "dibs: poll failed: %v\n", err)
 		}
 	}
-	return watch.Run(ctx, findNewClient(), q, opts, emit)
+	return watch.Run(ctx, newClient(), q, opts, emit)
 }
 
 func printWatchIssue(w io.Writer, rep check.Report) {
