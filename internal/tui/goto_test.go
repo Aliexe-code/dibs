@@ -353,7 +353,7 @@ func TestGotoHelpAndPromptHelp(t *testing.T) {
 	}
 	h := newTestModel(t, (&fakes{}).sources(), Options{User: "alice"})
 	h.press("2")
-	h.contains("g go to", "1-3 switch tab")
+	h.contains("g go to", "1-4 switch tab")
 
 	h = newTestModel(t, (&fakes{}).all(), findOpts)
 	h.press("g")

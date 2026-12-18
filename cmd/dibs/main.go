@@ -76,6 +76,9 @@ func main() {
 
 func run(ctx context.Context, args []string, stdout, stderr io.Writer) error {
 	if len(args) == 0 {
+		if tuiIsInteractive(stdout) {
+			return runTUI(ctx, nil, stdout, stderr)
+		}
 		fmt.Fprint(stderr, usage)
 		return errUsage
 	}

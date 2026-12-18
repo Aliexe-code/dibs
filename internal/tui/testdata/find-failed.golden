@@ -1,30 +1,30 @@
  dibs · alice · org:etcd-io --label "good first issue"
- 1 My PRs · 2 Find · 3 Review requests
-                                                                                                    
+ 1 My PRs · 2 Find · 3 Review requests · 4 Watch
+
 ▸ STALE-CLAIM  etcd-io/bbolt#1400             1d    3 comments  db: Open accepts a file truncated b…
   STALE-CLAIM  etcd-io/etcd#19001            13d     1 comment  server: lease renewal can race with…
   FREE         kubernetes/kubernetes#99999  146d  120 comments  kubelet: stop leaking a goroutine i…
-                                                                                                    
-                                                                                                    
-                                                                                                    
-                                                                                                    
-                                                                                                    
-                                                                                                    
-                                                                                                    
-                                                                                                    
-                                                                                                    
-                                                                                                    
-                                                                                                    
-                                                                                                    
-                                                                                                    
-                                                                                                    
-                                                                                                    
-                                                                                                    
-                                                                                                    
-                                                                                                    
-                                                                                                    
-                                                                                                    
-                                                                                                    
-                                                                                                    
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
  scanned 42 issues · kept 3 · dropped: HAS-OPEN-PR 20, CLAIMED 1… · 2 failed, press F to retry them
-s search • enter details • o open • g go to • F retry failed • r rules • h health • R refresh …
+s search • enter details • o open • g go to • r rules • / filter • R refresh • F retry failed …

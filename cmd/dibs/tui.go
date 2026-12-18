@@ -24,14 +24,16 @@ import (
 	"github.com/Aliexe-code/dibs/internal/mine"
 	"github.com/Aliexe-code/dibs/internal/rules"
 	"github.com/Aliexe-code/dibs/internal/tui"
+	"github.com/Aliexe-code/dibs/internal/watch"
 )
 
 const tuiHelp = `Usage: dibs tui [flags] [scope]...
 
-An interactive terminal UI with three tabs:
+An interactive terminal UI with four tabs:
   1 My PRs           your open PRs and who they are waiting on
   2 Find             free issues for a search (same flags as "dibs find")
   3 Review requests  PRs waiting for your review
+  4 Watch            newly free issues for the current search, polled while dibs runs
 
 <scope> is owner/repo, org:owner, or a bare owner. Scopes on the command line
 set the Find search, for example:
@@ -42,6 +44,12 @@ Inside, press s on the Find tab to type a new search: exactly what you would
 type after "dibs find". Up and down pick a saved or recent search, S saves the
 current one under a name, ctrl+d makes the picked one the default and ctrl+x
 deletes it. The last 10 searches are remembered.
+
+Watch polls the current search every --watch-interval (minimum 1m; R checks
+now) and shares its state file with "dibs watch" for the same query, so the
+two never announce the same issue twice. The first poll of a query records
+the issues already free silently; a on the Watch tab shows every current free
+issue instead of only the new ones. Press s there to pick another saved search.
 
 Without scopes, Find runs --search NAME, else your default saved search, else
 the most recent search, else it asks for one. Saved searches live in a JSON
@@ -86,6 +94,9 @@ func runTUI(ctx context.Context, args []string, stdout, stderr io.Writer) error 
 	search := fs.String("search", "", "run a saved search (see s and S inside)")
 	buildQuery := addQueryFlags(fs)
 	limit := fs.Int("limit", 20, "max issues listed in the Find tab")
+	watchInterval := fs.Duration("watch-interval", 10*time.Minute, "time between Watch polls (minimum 1m)")
+	maxRequests := fs.Int64("max-requests", 0, "maximum GitHub requests per Find or Watch poll (0 = unlimited)")
+	notify := fs.Bool("notify", false, "desktop notification for each newly free issue")
 	fs.Usage = func() { fmt.Fprint(stderr, tuiHelp); fs.PrintDefaults() }
 
 	scopes, err := parseFlags(fs, args)
@@ -94,7 +105,7 @@ func runTUI(ctx context.Context, args []string, stdout, stderr io.Writer) error 
 	}
 	q := buildQuery(scopes)
 	q.Limit = *limit
-	if q.StaleAfter <= 0 || *limit <= 0 {
+	if q.StaleAfter <= 0 || *limit <= 0 || *watchInterval < time.Minute {
 		fs.Usage()
 		return errUsage
 	}
@@ -103,7 +114,7 @@ func runTUI(ctx context.Context, args []string, stdout, stderr io.Writer) error 
 		return errUsage
 	}
 	store := tuiStore()
-	opts := tui.Options{User: *user}
+	opts := tui.Options{User: *user, WatchInterval: *watchInterval}
 	switch {
 	case len(scopes) > 0:
 		opts.QueryLine = formatQueryLine(q)
@@ -116,7 +127,7 @@ func runTUI(ctx context.Context, args []string, stdout, stderr io.Writer) error 
 		fmt.Fprintln(stderr, "dibs tui needs an interactive terminal")
 		return errReported
 	}
-	return tuiRun(ctx, tuiSources(*user, *limit, q.StaleAfter, store), opts)
+	return tuiRun(ctx, tuiSources(*user, *limit, q.StaleAfter, *maxRequests, store, *notify), opts)
 }
 
 // savedSearch is the query line of the saved search called name.
@@ -142,18 +153,19 @@ const healthWindowDays = 90
 
 // tuiSources wires the UI to the real modules. limit is the default of --limit
 // in a search typed inside; staleAfter is the --stale-days an issue check uses
-// when the current search does not say.
-func tuiSources(user string, limit int, staleAfter time.Duration, store tui.SearchStore) tui.Sources {
+// when the current search does not say. notify enables desktop notifications
+// for newly free Watch issues, through the same notifier as "dibs watch".
+func tuiSources(user string, limit int, staleAfter time.Duration, maxRequests int64, store tui.SearchStore, notify bool) tui.Sources {
 	client := newClient()
-	return tui.Sources{
+	src := tui.Sources{
 		Mine: func(ctx context.Context) (mine.Report, error) {
 			return mine.Run(ctx, client, mine.Options{User: user}, time.Now())
 		},
 		Find: func(ctx context.Context, q find.Query, progress func(find.Progress)) (find.Result, error) {
-			return find.Run(ctx, client, q, time.Now(), find.Options{Progress: progress, Retries: 1})
+			return find.Run(ctx, client, q, time.Now(), find.Options{Progress: progress, Retries: 1, MaxRequests: maxRequests})
 		},
 		RetryFind: func(ctx context.Context, q find.Query, prev find.Result) (find.Result, error) {
-			return find.Retry(ctx, client, prev, q, time.Now(), find.Options{Retries: 1})
+			return find.Retry(ctx, client, prev, q, time.Now(), find.Options{Retries: 1, MaxRequests: maxRequests})
 		},
 		Check: func(ctx context.Context, ref github.IssueRef, stale time.Duration) (check.Report, error) {
 			if stale == 0 {
@@ -169,9 +181,27 @@ func tuiSources(user string, limit int, staleAfter time.Duration, store tui.Sear
 		},
 		ParseQuery: func(line string) (find.Query, error) { return parseQueryLine(line, limit) },
 		Searches:   store,
-		OpenURL:    openURL,
-		Now:        time.Now,
+		Watch: func(ctx context.Context, q find.Query, progress func(find.Progress)) (watch.Poll, error) {
+			path, err := watchStatePath(q)
+			if err != nil {
+				return watch.Poll{}, err
+			}
+			// A fresh poller per poll reads the state file again, so a
+			// concurrent "dibs watch" for the same query sees every poll and
+			// neither announces what the other already did.
+			p := watch.NewPoller(client, q, watch.Options{
+				StatePath: path,
+				Find:      find.Options{Retries: 1, MaxRequests: maxRequests},
+			})
+			return p.Poll(ctx, progress)
+		},
+		OpenURL: openURL,
+		Now:     time.Now,
 	}
+	if notify {
+		src.Notify = func(rep check.Report) error { return notifyFunc(rep) }
+	}
+	return src
 }
 
 // openURL opens a web page in the user's browser. Only http(s) URLs are accepted,

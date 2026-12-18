@@ -64,8 +64,10 @@ func TestTabSwitching(t *testing.T) {
 	h.press("tab")
 	h.contains("Nothing to search yet")
 	h.press("tab", "tab")
+	h.contains("The Watch tab is not available.")
+	h.press("tab")
 	h.contains("etcd-io/bbolt#1366") // wrapped around to 1
-	h.press("shift+tab")
+	h.press("shift+tab", "shift+tab")
 	h.contains("server: fix lease renewal race") // wrapped back to 3
 }
 

@@ -78,7 +78,10 @@ func (m *model) newPrompt(kind promptKind, text, placeholder string) *prompt {
 // openSearchPrompt opens the search prompt, holding the current search, or the
 // startup line that did not parse (with the reason under it).
 func (m *model) openSearchPrompt() {
-	if m.src.ParseQuery == nil || m.src.Find == nil || m.prompt != nil {
+	if m.src.ParseQuery == nil || m.prompt != nil {
+		return
+	}
+	if m.tab == tabFind && m.src.Find == nil || m.tab == tabWatch && m.src.Watch == nil {
 		return
 	}
 	text := m.queryLine

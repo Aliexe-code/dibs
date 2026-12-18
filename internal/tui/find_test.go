@@ -46,7 +46,7 @@ func TestFindLazyLoadViaTabKeys(t *testing.T) {
 		t.Errorf("tab onto Find: %d calls, want 1", f.numFind())
 	}
 	h = newTestModel(t, f.all(), findOpts)
-	h.press("shift+tab", "shift+tab") // 1 -> 3 -> 2
+	h.press("shift+tab", "shift+tab", "shift+tab") // 1 -> 4 -> 3 -> 2
 	if f.numFind() != 2 {
 		t.Errorf("shift+tab onto Find: %d calls total, want 2", f.numFind())
 	}
@@ -486,7 +486,7 @@ func TestHelpShowsOnlyKeysThatApply(t *testing.T) {
 	// A tab that shows no list lists only the keys that work there.
 	h = newTestModel(t, (&fakes{}).sources())
 	h.press("2")
-	h.contains("1-3 switch tab", "R refresh")
+	h.contains("1-4 switch tab", "R refresh")
 	h.lacks("r rules", "enter", "/ filter")
 }
 

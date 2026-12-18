@@ -1,6 +1,6 @@
  dibs · alice
- 1 My PRs · 2 Find · 3 Review requests
-  search  org:x --nope                                                                              
+ 1 My PRs · 2 Find · 3 Review requests · 4 Watch
+  search  org:x --nope
   flag provided but not defined: -nope
 
   Saved and recent searches will show up here.
@@ -26,5 +26,5 @@
 
 
 
- 
+
 enter run • esc cancel

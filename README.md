@@ -310,7 +310,7 @@ at most 100), `--json`.
 
 An interactive terminal UI built on [Bubble Tea](https://github.com/charmbracelet/bubbletea) v2.
 It needs a real terminal (stdin and stdout); otherwise it prints
-`dibs tui needs an interactive terminal` and exits 1. Three tabs:
+`dibs tui needs an interactive terminal` and exits 1. Four tabs:
 
 1. **My PRs**: your open PRs, grouped like `dibs mine` (on you, then waiting on others, then
    could not inspect), with the reason first and the title last. `enter` opens the details.
@@ -323,6 +323,11 @@ It needs a real terminal (stdin and stdout); otherwise it prints
    some issues could not be fetched, the footer says "N failed, press F to retry them"; `F`
    re-fetches only those issues and merges them into the list.
 3. **Review requests**: PRs waiting for your review. `enter` opens the link.
+4. **Watch**: newly free issues for the current Find search. It polls every
+   `--watch-interval` (minimum one minute); `R` polls immediately. The first poll
+   records existing issues silently, and `a` shows all current issues. New issues
+   stay marked until opened. Use `--notify` for desktop notifications and
+   `--max-requests` to cap GitHub requests per poll.
 
 From any row or detail view, `r` shows the repo's contribution rules (`dibs rules`) and `h` its
 health (`dibs health`). Both scroll, are cached for the session, and `R` fetches them again.
@@ -343,9 +348,9 @@ s search • enter details • o open • g go to • r rules • h health • R
 
 | Key | Action |
 |---|---|
-| `1` `2` `3`, `tab`, `shift+tab` | switch tabs |
+| `1` `2` `3` `4`, `tab`, `shift+tab` | switch tabs |
 | `↑` `↓` `j` `k` | move, or scroll a detail, rules or health view |
-| `enter` | details (My PRs, Find) or open the link (Review requests) |
+| `enter` | details (My PRs, Find, Watch) or open the link (Review requests) |
 | `/` | filter the list; `esc` clears it |
 | `c` | re-check the issue on screen (issue details) |
 | `r` / `h` | the repo's rules / health |
