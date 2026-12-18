@@ -239,6 +239,18 @@ func inspect(ctx context.Context, c *github.Client, it github.Issue, now time.Ti
 	return pr, nil
 }
 
+// Refresh reads the full history of one PR, as Run does without Summary, and
+// classifies it again. It is how the TUI completes a PR its fast summary may
+// have misjudged. On error it returns pr unchanged.
+func Refresh(ctx context.Context, c *github.Client, pr PR, now time.Time) (PR, error) {
+	it := github.Issue{Number: pr.Number, Title: pr.Title, HTMLURL: pr.URL, UpdatedAt: pr.Updated}
+	got, err := inspect(ctx, c, it, now, make(chan struct{}, concurrency), false)
+	if err != nil {
+		return pr, err
+	}
+	return got, nil
+}
+
 // gatherSummary completes f with only the decisive facts: reviews and checks.
 // It skips comments, inline review comments and commits, so Activity stays
 // empty and the classification can miss a newer reply; it is the TUI's fast path.

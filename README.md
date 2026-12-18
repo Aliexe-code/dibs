@@ -317,8 +317,9 @@ It needs a real terminal (stdin and stdout); otherwise it prints
    could not inspect), with the reason first and the title last. `enter` opens the details.
    Rows appear as soon as the search returns and fill in as each PR is checked. To stay fast
    the tab uses a summary: it reads each PR's reviews and checks but not its comments and
-   commits, so a reply newer than the last review can be missed. `dibs mine` always reads the
-   full history.
+   commits, so a reply newer than the last review can be missed. Opening a PR with `enter`
+   reads that PR's full history and updates its status in the details and in the list
+   (`R` there reads it again). `dibs mine` always reads the full history.
 2. **Find**: free issues, the same search as `dibs find`. Give it scopes and the same flags:
    `dibs tui org:etcd-io --label "good first issue"`, or press `s` inside to type a search (see
    [Searching from the TUI](#searching-from-the-tui)). It loads the first time you open it, and
