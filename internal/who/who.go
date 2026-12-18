@@ -111,7 +111,9 @@ func Run(ctx context.Context, c *github.Client, repo, path string, now time.Time
 	if days <= 0 {
 		days = DefaultDays
 	}
-	commits, err := c.Commits(ctx, repo, path, now.AddDate(0, 0, -days))
+	// Whole UTC days keep the URL stable within a day, so the cached commit list is reused.
+	since := now.UTC().AddDate(0, 0, -days).Truncate(24 * time.Hour)
+	commits, err := c.Commits(ctx, repo, path, since)
 	if err != nil {
 		return Report{}, fmt.Errorf("%s: %w", repo, err)
 	}

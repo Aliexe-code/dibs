@@ -53,7 +53,7 @@ func runRules(ctx context.Context, args []string, stdout, stderr io.Writer) erro
 		return fmt.Errorf("%w: %v", errUsage, err)
 	}
 
-	rep, err := rules.Run(ctx, findNewClient(), repo, rules.Options{PRs: *prs})
+	rep, err := rules.Run(ctx, newClient(), repo, rules.Options{PRs: *prs})
 	if err != nil {
 		return err
 	}

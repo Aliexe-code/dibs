@@ -109,9 +109,9 @@ func (f *fakeWhoCLI) use(t *testing.T) {
 	client := github.New("")
 	client.BaseURL = srv.URL
 	client.MaxRetries = 0
-	old := findNewClient
-	findNewClient = func() *github.Client { return client }
-	t.Cleanup(func() { findNewClient = old })
+	old := newClient
+	newClient = func() *github.Client { return client }
+	t.Cleanup(func() { newClient = old })
 }
 
 func cliWhoCommit(sha, login string, at time.Time) github.Commit {

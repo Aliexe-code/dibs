@@ -107,7 +107,7 @@ const healthWindowDays = 90
 // tuiSources wires the UI to the real modules. Find is nil without scopes, so the
 // Find tab explains how to start instead.
 func tuiSources(user string, q find.Query) tui.Sources {
-	client := findNewClient()
+	client := newClient()
 	src := tui.Sources{
 		Mine: func(ctx context.Context) (mine.Report, error) {
 			return mine.Run(ctx, client, mine.Options{User: user}, time.Now())

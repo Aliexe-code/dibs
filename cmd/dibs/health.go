@@ -56,7 +56,7 @@ func runHealth(ctx context.Context, args []string, stdout, stderr io.Writer) err
 		}
 	}
 
-	client := github.New(github.TokenFromEnv())
+	client := newClient()
 	now := time.Now()
 	reports := make([]health.Report, len(repos))
 	errs := make([]error, len(repos))

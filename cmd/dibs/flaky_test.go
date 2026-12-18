@@ -65,9 +65,9 @@ func (f *fakeFlakyGitHub) use(t *testing.T) {
 	c := github.New("")
 	c.BaseURL = srv.URL
 	c.MaxRetries = 0
-	old := findNewClient
-	findNewClient = func() *github.Client { return c }
-	t.Cleanup(func() { findNewClient = old })
+	old := newClient
+	newClient = func() *github.Client { return c }
+	t.Cleanup(func() { newClient = old })
 }
 
 func flakyIssue(number int, title string, age time.Duration) github.Issue {

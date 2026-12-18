@@ -75,9 +75,9 @@ func (f *fakeRulesCLI) use(t *testing.T) {
 	client := github.New("")
 	client.BaseURL = srv.URL
 	client.MaxRetries = 0
-	old := findNewClient
-	findNewClient = func() *github.Client { return client }
-	t.Cleanup(func() { findNewClient = old })
+	old := newClient
+	newClient = func() *github.Client { return client }
+	t.Cleanup(func() { newClient = old })
 }
 
 func rulesCommit(msg string) github.Commit {

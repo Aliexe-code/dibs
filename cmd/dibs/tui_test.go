@@ -148,9 +148,9 @@ func TestTUISourcesCallThroughClientHook(t *testing.T) {
 	client := github.New("")
 	client.BaseURL = srv.URL
 	client.MaxRetries = 0
-	old := findNewClient
-	findNewClient = func() *github.Client { return client }
-	t.Cleanup(func() { findNewClient = old })
+	old := newClient
+	newClient = func() *github.Client { return client }
+	t.Cleanup(func() { newClient = old })
 
 	src := tuiSources("alice", find.Query{Scopes: []string{"o/r"}, Labels: []string{"good first issue"}, StaleAfter: 21 * 24 * time.Hour, Limit: 5})
 	ctx := context.Background()

@@ -63,7 +63,7 @@ func runWho(ctx context.Context, args []string, stdout, stderr io.Writer) error 
 		return fmt.Errorf("%w: %v", errUsage, err)
 	}
 
-	client := findNewClient()
+	client := newClient()
 	now := time.Now()
 	rep, err := who.Run(ctx, client, repo, path, now, who.Options{Days: *days, PRSample: *prs})
 	if err != nil {
