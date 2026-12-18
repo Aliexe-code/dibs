@@ -120,8 +120,15 @@ func (m *model) searchKeys() []key.Binding {
 // promptHelp is the help while a prompt is open: only the keys that would do
 // something now.
 func (m *model) promptHelp() helpSet {
-	if m.prompt.kind == promptName {
+	switch m.prompt.kind {
+	case promptName:
 		return m.keys.helpFor(helpPromptName)
+	case promptGoto:
+		h := m.keys.helpFor(helpPromptGoto)
+		if len(m.targetHistory) == 0 {
+			return h.without("↑/↓")
+		}
+		return h
 	}
 	h := m.keys.helpFor(helpPromptSearch)
 	e, picked := m.picked()

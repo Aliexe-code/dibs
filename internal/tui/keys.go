@@ -26,10 +26,12 @@ type keyMap struct {
 	forceQuit        key.Binding
 	search           key.Binding // s: type a new search
 	save             key.Binding // S: save the current search under a name
+	gotoTarget       key.Binding // g: jump to an issue or repo
 
 	// The search prompt.
 	promptRun, promptSave, promptCancel key.Binding
 	promptPick, promptDefault           key.Binding
+	promptRecall                        key.Binding // up/down in the go-to prompt
 	promptDelete                        key.Binding
 
 	move   key.Binding // help only
@@ -56,6 +58,7 @@ func newKeyMap() keyMap {
 		forceQuit:   key.NewBinding(key.WithKeys("ctrl+c"), key.WithHelp("ctrl+c", "quit")),
 		search:      key.NewBinding(key.WithKeys("s"), key.WithHelp("s", "search")),
 		save:        key.NewBinding(key.WithKeys("S"), key.WithHelp("S", "save search")),
+		gotoTarget:  key.NewBinding(key.WithKeys("g"), key.WithHelp("g", "go to")),
 
 		promptRun:     key.NewBinding(key.WithKeys("enter"), key.WithHelp("enter", "run")),
 		promptSave:    key.NewBinding(key.WithKeys("enter"), key.WithHelp("enter", "save")),
@@ -63,6 +66,7 @@ func newKeyMap() keyMap {
 		promptPick:    key.NewBinding(key.WithKeys("up", "down"), key.WithHelp("↑/↓", "pick")),
 		promptDefault: key.NewBinding(key.WithKeys("ctrl+d"), key.WithHelp("ctrl+d", "default")),
 		promptDelete:  key.NewBinding(key.WithKeys("ctrl+x"), key.WithHelp("ctrl+x", "delete")),
+		promptRecall:  key.NewBinding(key.WithKeys("up", "down"), key.WithHelp("↑/↓", "recall")),
 		recheck:       key.NewBinding(key.WithKeys("c"), key.WithHelp("c", "recheck")),
 		rules:         key.NewBinding(key.WithKeys("r"), key.WithHelp("r", "rules")),
 		health:        key.NewBinding(key.WithKeys("h"), key.WithHelp("h", "health")),
@@ -97,6 +101,7 @@ const (
 	helpFindIdle                    // the Find tab with no search yet
 	helpPromptSearch                // the search prompt
 	helpPromptName                  // the name prompt
+	helpPromptGoto                  // the go-to prompt
 )
 
 // helpFor returns only the bindings that do something on the given screen.
@@ -104,13 +109,13 @@ func (k keyMap) helpFor(c helpCtx) helpSet {
 	switch c {
 	case helpIdle:
 		return helpSet{
-			short: []key.Binding{k.tabs, k.refresh, k.help, k.quit},
-			full:  [][]key.Binding{{k.tabs, k.next, k.prev}, {k.refresh, k.help, k.quit}},
+			short: []key.Binding{k.tabs, k.gotoTarget, k.refresh, k.help, k.quit},
+			full:  [][]key.Binding{{k.tabs, k.next, k.prev}, {k.gotoTarget, k.refresh, k.help, k.quit}},
 		}
 	case helpFindIdle:
 		return helpSet{
-			short: []key.Binding{k.search, k.tabs, k.help, k.quit},
-			full:  [][]key.Binding{{k.search}, {k.tabs, k.next, k.prev}, {k.help, k.quit}},
+			short: []key.Binding{k.search, k.gotoTarget, k.tabs, k.help, k.quit},
+			full:  [][]key.Binding{{k.search, k.gotoTarget}, {k.tabs, k.next, k.prev}, {k.help, k.quit}},
 		}
 	case helpPromptSearch:
 		return helpSet{
@@ -122,44 +127,51 @@ func (k keyMap) helpFor(c helpCtx) helpSet {
 			short: []key.Binding{k.promptSave, k.promptCancel},
 			full:  [][]key.Binding{{k.promptSave, k.promptCancel}},
 		}
+	case helpPromptGoto:
+		enter := k.promptRun
+		enter.SetHelp("enter", "go")
+		return helpSet{
+			short: []key.Binding{enter, k.promptCancel, k.promptRecall},
+			full:  [][]key.Binding{{enter, k.promptCancel}, {k.promptRecall}},
+		}
 	case helpPR:
 		return helpSet{
-			short: []key.Binding{k.back, k.open, k.copy, k.rules, k.health, k.refresh, k.help, k.quit},
+			short: []key.Binding{k.back, k.open, k.copy, k.gotoTarget, k.rules, k.health, k.refresh, k.help, k.quit},
 			full: [][]key.Binding{
 				{k.back, k.quit},
-				{k.open, k.copy, k.refresh},
+				{k.open, k.copy, k.gotoTarget, k.refresh},
 				{k.rules, k.health},
 				{k.tabs, k.next, k.prev, k.help},
 			},
 		}
 	case helpIssue:
 		return helpSet{
-			short: []key.Binding{k.back, k.recheck, k.open, k.copy, k.rules, k.health, k.scroll, k.help, k.quit},
+			short: []key.Binding{k.back, k.recheck, k.open, k.copy, k.gotoTarget, k.rules, k.health, k.scroll, k.help, k.quit},
 			full: [][]key.Binding{
 				{k.back, k.quit, k.scroll},
 				{k.recheck, k.refresh},
-				{k.open, k.copy},
+				{k.open, k.copy, k.gotoTarget},
 				{k.rules, k.health},
 				{k.tabs, k.next, k.prev, k.help},
 			},
 		}
 	case helpRules:
 		return helpSet{
-			short: []key.Binding{k.back, k.scroll, k.refresh, k.health, k.open, k.copy, k.help, k.quit},
+			short: []key.Binding{k.back, k.scroll, k.refresh, k.health, k.gotoTarget, k.open, k.copy, k.help, k.quit},
 			full: [][]key.Binding{
 				{k.back, k.quit, k.scroll},
 				{k.refresh, k.health},
-				{k.open, k.copy},
+				{k.open, k.copy, k.gotoTarget},
 				{k.tabs, k.next, k.prev, k.help},
 			},
 		}
 	case helpHealth:
 		return helpSet{
-			short: []key.Binding{k.back, k.scroll, k.refresh, k.rules, k.open, k.copy, k.help, k.quit},
+			short: []key.Binding{k.back, k.scroll, k.refresh, k.rules, k.gotoTarget, k.open, k.copy, k.help, k.quit},
 			full: [][]key.Binding{
 				{k.back, k.quit, k.scroll},
 				{k.refresh, k.rules},
-				{k.open, k.copy},
+				{k.open, k.copy, k.gotoTarget},
 				{k.tabs, k.next, k.prev, k.help},
 			},
 		}
@@ -169,11 +181,11 @@ func (k keyMap) helpFor(c helpCtx) helpSet {
 		enter.SetHelp("enter", "open")
 	}
 	h := helpSet{
-		short: []key.Binding{enter, k.open, k.copy, k.rules, k.health, k.filter, k.refresh, k.help, k.quit},
+		short: []key.Binding{enter, k.open, k.copy, k.gotoTarget, k.rules, k.health, k.refresh, k.help, k.quit},
 		full: [][]key.Binding{
 			{k.move, enter, k.back},
 			{k.tabs, k.next, k.prev},
-			{k.open, k.copy, k.filter},
+			{k.open, k.copy, k.gotoTarget, k.filter},
 			{k.rules, k.health},
 			{k.refresh, k.help, k.quit},
 		},
@@ -181,10 +193,10 @@ func (k keyMap) helpFor(c helpCtx) helpSet {
 	if c == helpFind || c == helpFindFailed {
 		// The Find list also carries s and S (see model.helpSet), so the keys that
 		// matter most come first and a narrow window cuts the tail.
-		h.short = []key.Binding{enter, k.open, k.filter, k.refresh, k.help, k.quit, k.copy, k.rules, k.health}
+		h.short = []key.Binding{enter, k.open, k.gotoTarget, k.rules, k.health, k.refresh, k.help, k.quit, k.copy}
 	}
 	if c == helpFindFailed {
-		h.short = []key.Binding{enter, k.open, k.filter, k.refresh, k.retryFailed, k.help, k.quit, k.copy, k.rules, k.health}
+		h.short = []key.Binding{enter, k.open, k.gotoTarget, k.retryFailed, k.rules, k.health, k.refresh, k.help, k.quit, k.copy}
 		h.full[4] = []key.Binding{k.refresh, k.retryFailed, k.help, k.quit}
 	}
 	return h
