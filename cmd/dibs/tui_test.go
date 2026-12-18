@@ -248,6 +248,9 @@ func TestTUISourcesCallThroughClientHook(t *testing.T) {
 	if rep, err := src.Mine(ctx); err != nil || rep.User != "alice" {
 		t.Errorf("Mine = %+v, %v", rep, err)
 	}
+	if src.MinePR == nil {
+		t.Error("MinePR is not wired: opening a PR would show only the summary")
+	}
 	var last find.Progress
 	res, err := src.Find(ctx, q, func(p find.Progress) { last = p })
 	if err != nil || len(res.Candidates) != 1 || res.Candidates[0].Number != 7 {

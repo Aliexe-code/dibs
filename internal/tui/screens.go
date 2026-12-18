@@ -129,6 +129,12 @@ func (m *model) loadScreen(s *screen) tea.Cmd {
 	ctx, id, repo := m.ctx, s.id, s.repoName()
 	var fetch func() (any, error)
 	switch s.kind {
+	case screenPR:
+		f, pr := m.src.MinePR, s.pr
+		if f == nil {
+			return nil
+		}
+		fetch = func() (any, error) { return f(ctx, pr) }
 	case screenIssue:
 		f, ref, stale := m.src.Check, github.IssueRef{Repo: s.issue.Repo, Number: s.issue.Number}, m.query.StaleAfter
 		if f == nil {
@@ -162,7 +168,8 @@ func (m *model) loadScreen(s *screen) tea.Cmd {
 	}, wasBusy)
 }
 
-func (m *model) onScreenLoaded(msg screenLoaded) {
+func (m *model) onScreenLoaded(msg screenLoaded) tea.Cmd {
+	var cmd tea.Cmd
 	var s *screen
 	for _, c := range m.stack {
 		if c.id == msg.id {
@@ -175,10 +182,12 @@ func (m *model) onScreenLoaded(msg screenLoaded) {
 			m.rulesCache[msg.repo] = v
 		case health.Report:
 			m.healthCache[msg.repo] = v
+		case mine.PR:
+			cmd = m.onFullPR(v)
 		}
 	}
 	if s == nil || s.seq != msg.seq {
-		return // popped, or a newer load of this view is in flight
+		return cmd // popped, or a newer load of this view is in flight
 	}
 	s.load.loading = false
 	if msg.err != nil {
@@ -190,7 +199,10 @@ func (m *model) onScreenLoaded(msg screenLoaded) {
 				m.setStatus("could not load "+ref(s.issue.Repo, s.issue.Number)+": "+msg.err.Error(), true)
 			}
 		}
-		return
+		if s.kind == screenPR {
+			m.setStatus("could not load the full history: "+msg.err.Error(), true)
+		}
+		return cmd
 	}
 	s.load.loaded, s.load.err = true, nil
 	switch v := msg.val.(type) {
@@ -200,7 +212,10 @@ func (m *model) onScreenLoaded(msg screenLoaded) {
 		s.rules = v
 	case health.Report:
 		s.health = v
+	case mine.PR:
+		s.pr = v
 	}
+	return cmd
 }
 
 // content renders what a view shows; the viewport scrolls it.
@@ -210,6 +225,9 @@ func (m *model) content(s *screen) string {
 	switch s.kind {
 	case screenPR:
 		lines = m.prLines(s.pr, inner)
+		if s.load.loading {
+			lines = append(lines, "", m.spin.View()+m.th.muted.Render(" loading full history…"))
+		}
 	case screenIssue:
 		lines = m.issueScreenLines(s, inner)
 	case screenRules:

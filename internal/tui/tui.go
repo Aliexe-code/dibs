@@ -43,6 +43,10 @@ type Sources struct {
 	// enrichment. A nil callback is never passed; the final returned report is
 	// also delivered as the last snapshot.
 	MineProgress func(ctx context.Context, emit func(mine.Report)) (mine.Report, error)
+	// MinePR reads one PR's full history and classifies it again. The PR
+	// detail view calls it when it opens and on R, because the tab's rows
+	// may come from a fast summary. Nil means the view shows the row as is.
+	MinePR func(ctx context.Context, pr mine.PR) (mine.PR, error)
 	// Find runs q. It may call progress (from any goroutine, but never
 	// concurrently with itself) to report how far the scan has got; the UI
 	// never makes it wait.
@@ -269,6 +273,7 @@ type model struct {
 	screenSeq   int // newest load of any stacked view
 	nextID      int
 	rulesCache  map[string]rules.Report
+	fullPRs     map[string]mine.PR // full-history statuses from MinePR, by repo#number
 	healthCache map[string]health.Report
 
 	mineList     list.Model
@@ -308,6 +313,7 @@ func newModel(ctx context.Context, src Sources, opts Options) *model {
 		ctx: ctx, cancel: cancel, src: src, opts: opts, keys: newKeyMap(),
 		spin: spinner.New(spinner.WithSpinner(spinner.MiniDot)), help: help.New(),
 		rulesCache: map[string]rules.Report{}, healthCache: map[string]health.Report{},
+		fullPRs: map[string]mine.PR{},
 	}
 	m.mineList = newList(&m.th, src.Now)
 	m.findList = newList(&m.th, src.Now)
@@ -928,7 +934,7 @@ func (m *model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	case watchTickMsg:
 		cmd = m.onWatchTick(msg)
 	case screenLoaded:
-		m.onScreenLoaded(msg)
+		cmd = m.onScreenLoaded(msg)
 	case savedMsg:
 		cmd = m.onSaved(msg)
 	case tea.PasteMsg:
@@ -967,6 +973,7 @@ func (m *model) onMineLoaded(msg mineLoaded) tea.Cmd {
 		return nil
 	}
 	m.load.loaded, m.load.err = true, nil
+	msg.rep.Mine = m.withFullPRs(msg.rep.Mine)
 	m.rep = msg.rep
 	for _, s := range m.stack { // keep open PR views current
 		if s.kind != screenPR {
@@ -984,6 +991,37 @@ func (m *model) onMineLoaded(msg mineLoaded) tea.Cmd {
 	)
 }
 
+// prKey identifies a PR in fullPRs.
+func prKey(p mine.PR) string { return ref(p.Repo, p.Number) }
+
+// withFullPRs returns prs with the full-history status MinePR found for a PR,
+// as long as the PR has not changed on GitHub since; a PR that has changed
+// drops it, so its summary shows until it is opened again.
+func (m *model) withFullPRs(prs []mine.PR) []mine.PR {
+	if len(m.fullPRs) == 0 {
+		return prs
+	}
+	out := append([]mine.PR(nil), prs...)
+	for i, p := range out {
+		full, ok := m.fullPRs[prKey(p)]
+		switch {
+		case !ok:
+		case full.Updated.Equal(p.Updated):
+			out[i].Status = full.Status
+		default:
+			delete(m.fullPRs, prKey(p))
+		}
+	}
+	return out
+}
+
+// onFullPR records a PR's full-history status and puts it in its row.
+func (m *model) onFullPR(p mine.PR) tea.Cmd {
+	m.fullPRs[prKey(p)] = p
+	m.rep.Mine = m.withFullPRs(m.rep.Mine)
+	return route(tabMine, setItems(&m.mineList, &m.th, m.src.Now, prItems(m.rep.Mine)))
+}
+
 func (m *model) onMineProgress(msg mineProgressMsg) tea.Cmd {
 	if msg.seq != m.seq {
 		return nil
@@ -993,6 +1031,7 @@ func (m *model) onMineProgress(msg mineProgressMsg) tea.Cmd {
 		m.load.err = msg.update.err
 		return nil
 	}
+	msg.update.rep.Mine = m.withFullPRs(msg.update.rep.Mine)
 	m.rep = msg.update.rep
 	// A progressive snapshot is already renderable even while enrichment is
 	// still running; keep the spinner via loading but let the rows show.
@@ -1181,6 +1220,9 @@ func (m *model) refresh() tea.Cmd {
 	if top := m.top(); top != nil {
 		switch top.kind {
 		case screenPR:
+			if m.src.MinePR != nil {
+				return m.loadScreen(top)
+			}
 			return m.loadMine()
 		default:
 			return m.loadScreen(top)
@@ -1205,7 +1247,9 @@ func (m *model) enter() tea.Cmd {
 	}
 	switch it := m.activeList().SelectedItem().(type) {
 	case prItem:
-		m.push(&screen{kind: screenPR, pr: it.pr})
+		s := &screen{kind: screenPR, pr: it.pr}
+		m.push(s)
+		return m.loadScreen(s)
 	case issueItem:
 		m.push(&screen{kind: screenIssue, issue: it.c, load: loadState{loaded: true}})
 	case watchItem:
