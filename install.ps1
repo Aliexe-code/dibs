@@ -100,7 +100,7 @@ function Install-Dibs {
     Write-Host 'next steps:'
     Write-Host '  gh auth login            (or set GITHUB_TOKEN=...; dibs works without one, at 60 requests an hour)'
     Write-Host '  dibs doctor              check the token, rate limits and terminal'
-    Write-Host '  dibs tui org:etcd-io --label "good first issue"'
+    Write-Host '  dibs                     open the interactive TUI'
 }
 
 Install-Dibs

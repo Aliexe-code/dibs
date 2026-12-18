@@ -116,7 +116,7 @@ main() {
 	say "next steps:"
 	say "  gh auth login            (or export GITHUB_TOKEN=...; dibs works without one, at 60 requests an hour)"
 	say "  dibs doctor              check the token, rate limits and terminal"
-	say "  dibs tui org:etcd-io --label \"good first issue\""
+	say "  dibs                     open the interactive TUI"
 }
 
 main "$@"
