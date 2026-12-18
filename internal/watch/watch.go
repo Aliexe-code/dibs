@@ -165,9 +165,19 @@ func (p *Poller) Poll(ctx context.Context, progress func(find.Progress)) (Poll, 
 	return poll, nil
 }
 
+// Lock timing; variables so tests can shorten them. The holder refreshes the
+// lock file's mtime every lockHeartbeat, and a waiter treats a lock that has
+// not been refreshed for lockStaleAfter as left behind by a watch that crashed
+// or was killed, and takes it over instead of waiting forever.
+var (
+	lockHeartbeat  = 10 * time.Second
+	lockStaleAfter = 2 * time.Minute
+)
+
 // acquireStateLock serializes the read/scan/write transaction shared by the
-// CLI and TUI. The lock file is created exclusively and removed after Poll;
-// callers waiting for another process retry until their context is cancelled.
+// CLI and TUI. The lock file is created exclusively, kept fresh while held and
+// removed after Poll; callers waiting for a live holder retry until their
+// context is cancelled, and take over a stale lock.
 func acquireStateLock(ctx context.Context, path string) (func(), error) {
 	if path == "" {
 		return func() {}, nil
@@ -180,10 +190,17 @@ func acquireStateLock(ctx context.Context, path string) (func(), error) {
 		f, err := os.OpenFile(lockPath, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0o600)
 		if err == nil {
 			f.Close()
-			return func() { _ = os.Remove(lockPath) }, nil
+			return holdLock(lockPath), nil
 		}
 		if !errors.Is(err, os.ErrExist) {
 			return nil, fmt.Errorf("watch: save state lock %s: %w", path, err)
+		}
+		if fi, err := os.Stat(lockPath); err == nil && time.Since(fi.ModTime()) > lockStaleAfter {
+			// The holder stopped refreshing it: it is gone. Two waiters may
+			// both remove it; at worst two polls overlap once, and the state
+			// file is replaced atomically either way.
+			_ = os.Remove(lockPath)
+			continue
 		}
 		t := time.NewTimer(25 * time.Millisecond)
 		select {
@@ -192,6 +209,31 @@ func acquireStateLock(ctx context.Context, path string) (func(), error) {
 			return nil, ctx.Err()
 		case <-t.C:
 		}
+	}
+}
+
+// holdLock refreshes lockPath until the returned unlock removes it.
+func holdLock(lockPath string) func() {
+	done := make(chan struct{})
+	stopped := make(chan struct{})
+	go func() {
+		defer close(stopped)
+		tick := time.NewTicker(lockHeartbeat)
+		defer tick.Stop()
+		for {
+			select {
+			case <-done:
+				return
+			case <-tick.C:
+				now := time.Now()
+				_ = os.Chtimes(lockPath, now, now)
+			}
+		}
+	}()
+	return func() {
+		close(done)
+		<-stopped
+		_ = os.Remove(lockPath)
 	}
 }
 
