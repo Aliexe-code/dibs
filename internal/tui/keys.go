@@ -12,6 +12,7 @@ type keyMap struct {
 	next, prev       key.Binding
 	open, copy       key.Binding
 	refresh          key.Binding
+	retryFailed      key.Binding // F: re-check the Find issues that failed
 	recheck          key.Binding // c: re-run check on an issue
 	rules, health    key.Binding // r, h: repo drill-down
 	enter            key.Binding
@@ -27,26 +28,27 @@ type keyMap struct {
 
 func newKeyMap() keyMap {
 	return keyMap{
-		tab1:      key.NewBinding(key.WithKeys("1")),
-		tab2:      key.NewBinding(key.WithKeys("2")),
-		tab3:      key.NewBinding(key.WithKeys("3")),
-		tabs:      key.NewBinding(key.WithKeys("1", "2", "3"), key.WithHelp("1-3", "switch tab")),
-		next:      key.NewBinding(key.WithKeys("tab"), key.WithHelp("tab", "next tab")),
-		prev:      key.NewBinding(key.WithKeys("shift+tab"), key.WithHelp("shift+tab", "previous tab")),
-		open:      key.NewBinding(key.WithKeys("o"), key.WithHelp("o", "open")),
-		copy:      key.NewBinding(key.WithKeys("y"), key.WithHelp("y", "copy")),
-		refresh:   key.NewBinding(key.WithKeys("R"), key.WithHelp("R", "refresh")),
-		enter:     key.NewBinding(key.WithKeys("enter"), key.WithHelp("enter", "details")),
-		back:      key.NewBinding(key.WithKeys("esc", "q"), key.WithHelp("esc", "back")),
-		help:      key.NewBinding(key.WithKeys("?"), key.WithHelp("?", "help")),
-		quit:      key.NewBinding(key.WithKeys("q"), key.WithHelp("q", "quit")),
-		forceQuit: key.NewBinding(key.WithKeys("ctrl+c"), key.WithHelp("ctrl+c", "quit")),
-		recheck:   key.NewBinding(key.WithKeys("c"), key.WithHelp("c", "recheck")),
-		rules:     key.NewBinding(key.WithKeys("r"), key.WithHelp("r", "rules")),
-		health:    key.NewBinding(key.WithKeys("h"), key.WithHelp("h", "health")),
-		scroll:    key.NewBinding(key.WithKeys("up", "down"), key.WithHelp("↑/↓", "scroll")),
-		move:      key.NewBinding(key.WithKeys("up", "down"), key.WithHelp("↑/↓", "move")),
-		filter:    key.NewBinding(key.WithKeys("/"), key.WithHelp("/", "filter")),
+		tab1:        key.NewBinding(key.WithKeys("1")),
+		tab2:        key.NewBinding(key.WithKeys("2")),
+		tab3:        key.NewBinding(key.WithKeys("3")),
+		tabs:        key.NewBinding(key.WithKeys("1", "2", "3"), key.WithHelp("1-3", "switch tab")),
+		next:        key.NewBinding(key.WithKeys("tab"), key.WithHelp("tab", "next tab")),
+		prev:        key.NewBinding(key.WithKeys("shift+tab"), key.WithHelp("shift+tab", "previous tab")),
+		open:        key.NewBinding(key.WithKeys("o"), key.WithHelp("o", "open")),
+		copy:        key.NewBinding(key.WithKeys("y"), key.WithHelp("y", "copy")),
+		refresh:     key.NewBinding(key.WithKeys("R"), key.WithHelp("R", "refresh")),
+		retryFailed: key.NewBinding(key.WithKeys("F"), key.WithHelp("F", "retry failed")),
+		enter:       key.NewBinding(key.WithKeys("enter"), key.WithHelp("enter", "details")),
+		back:        key.NewBinding(key.WithKeys("esc", "q"), key.WithHelp("esc", "back")),
+		help:        key.NewBinding(key.WithKeys("?"), key.WithHelp("?", "help")),
+		quit:        key.NewBinding(key.WithKeys("q"), key.WithHelp("q", "quit")),
+		forceQuit:   key.NewBinding(key.WithKeys("ctrl+c"), key.WithHelp("ctrl+c", "quit")),
+		recheck:     key.NewBinding(key.WithKeys("c"), key.WithHelp("c", "recheck")),
+		rules:       key.NewBinding(key.WithKeys("r"), key.WithHelp("r", "rules")),
+		health:      key.NewBinding(key.WithKeys("h"), key.WithHelp("h", "health")),
+		scroll:      key.NewBinding(key.WithKeys("up", "down"), key.WithHelp("↑/↓", "scroll")),
+		move:        key.NewBinding(key.WithKeys("up", "down"), key.WithHelp("↑/↓", "move")),
+		filter:      key.NewBinding(key.WithKeys("/"), key.WithHelp("/", "filter")),
 	}
 }
 
@@ -63,13 +65,14 @@ func (h helpSet) FullHelp() [][]key.Binding { return h.full }
 type helpCtx int
 
 const (
-	helpMine   helpCtx = iota // a list whose enter opens details
-	helpReview                // a list whose enter opens the link
-	helpIdle                  // a tab with no list (loading, error, nothing to search)
-	helpPR                    // PR detail
-	helpIssue                 // issue detail
-	helpRules                 // rules view
-	helpHealth                // health view
+	helpMine       helpCtx = iota // a list whose enter opens details
+	helpReview                    // a list whose enter opens the link
+	helpFindFailed                // the Find list while some issues failed to load
+	helpIdle                      // a tab with no list (loading, error, nothing to search)
+	helpPR                        // PR detail
+	helpIssue                     // issue detail
+	helpRules                     // rules view
+	helpHealth                    // health view
 )
 
 // helpFor returns only the bindings that do something on the given screen.
@@ -126,7 +129,7 @@ func (k keyMap) helpFor(c helpCtx) helpSet {
 	if c == helpReview {
 		enter.SetHelp("enter", "open")
 	}
-	return helpSet{
+	h := helpSet{
 		short: []key.Binding{enter, k.open, k.copy, k.rules, k.health, k.filter, k.refresh, k.help, k.quit},
 		full: [][]key.Binding{
 			{k.move, enter, k.back},
@@ -136,4 +139,9 @@ func (k keyMap) helpFor(c helpCtx) helpSet {
 			{k.refresh, k.help, k.quit},
 		},
 	}
+	if c == helpFindFailed {
+		h.short = []key.Binding{enter, k.open, k.copy, k.rules, k.health, k.filter, k.refresh, k.retryFailed, k.help, k.quit}
+		h.full[4] = []key.Binding{k.refresh, k.retryFailed, k.help, k.quit}
+	}
+	return h
 }

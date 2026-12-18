@@ -93,7 +93,28 @@ scanned 23 issues · kept 5 · dropped: HAS-OPEN-PR 9, CLAIMED 6, TRACKING 3 · 
 
 Flags: `--label` (repeatable, OR-ed), `--text` (extra search terms), `--days N` (only issues
 updated in the last N days), `--limit N` (default 20), `--stale-days N` (default 21),
-`--free-only`, `--json`.
+`--free-only`, `--json`, `--retry-failed N` (default 1), `--max-requests N` (default 0, no cap).
+
+When stderr is a terminal, `find` shows one updating progress line while it works, for example
+`searched 2/3 scopes · checked 37/120 issues · 85 requests`, and clears it before printing the
+results. Nothing is written to stderr when it is not a terminal.
+
+An issue whose details cannot be fetched is not silently skipped. It is counted in `errors` and
+listed under the summary with a short reason, and `--json` carries the same list in `failed`
+(`repo`, `number`, `url`, `error`), sorted by repo and number:
+
+```console
+scanned 120 issues · kept 8 · dropped: CLAIMED 90, HAS-OPEN-PR 20 · errors 2
+failed:
+  etcd-io/etcd#12  GET /repos/etcd-io/etcd/issues/12/timeline: 502 Bad Gateway
+  etcd-io/etcd#31  not found
+```
+
+`--retry-failed N` retries a failed detail fetch up to N more times, waiting 1s, 2s, 4s and so on
+between attempts (`0` turns retries off). `--max-requests N` stops the scan cleanly once N API
+requests were sent and prints what it has, marked `partial: request budget reached (K
+unchecked)`; the issues it did not get to are counted as unchecked, not as failed. Requests
+already in flight when the budget is reached may finish, so the total can overshoot slightly.
 
 ### `dibs watch [flags] <scope>...`
 
@@ -116,7 +137,13 @@ Each announcement starts with the issue's last activity time, like `find`'s ACTI
 Flags: the shared find flags (`--label`, `--text`, `--days`, `--stale-days`, `--free-only`),
 plus `--interval` (default 10m, minimum 1m), `--once`, `--all`, `--notify` (desktop
 notification per new issue), `--state PATH` (default: a per-query file under the user cache
-directory), and `--json` (one JSON object per new issue).
+directory), `--json` (one JSON object per new issue), `--retry-failed N` (default 1) and
+`--max-requests N` (default 0, no cap; applies to each poll), and `--verbose`.
+
+`--verbose` prints one line to stderr after every poll, for example
+`poll 3: scanned 120 issues · kept 8 · dropped: CLAIMED 90 · errors 1 · 85 requests`, followed
+by the failed issues in the same format as `find`. An issue that failed to load, or that a partial
+poll did not reach, keeps its place in the state file, so it is not announced again once it loads.
 
 ### `dibs who [flags] <owner/repo> <path>`
 
@@ -207,7 +234,9 @@ It needs a real terminal (stdin and stdout); otherwise it prints
    `dibs tui org:etcd-io --label "good first issue"`. Without a scope the tab only explains
    how to start. It loads the first time you open it, and `R` searches again. `enter` shows
    the full `dibs check` report of an issue (verdict and advice, labels, claims, linked PRs,
-   the last comments); `c` re-checks it.
+   the last comments); `c` re-checks it. While it loads, the tab shows "Checking 37/120…". If
+   some issues could not be fetched, the footer says "N failed, press F to retry them"; `F`
+   re-fetches only those issues and merges them into the list.
 3. **Review requests**: PRs waiting for your review. `enter` opens the link.
 
 From any row or detail view, `r` shows the repo's contribution rules (`dibs rules`) and `h` its
@@ -236,6 +265,7 @@ enter details • o open • y copy • r rules • h health • / filter • R 
 | `o` | open the selected link in the browser |
 | `y` | copy the selected link (OSC 52, works over SSH in most terminals) |
 | `R` | refresh what is on screen |
+| `F` | retry the Find issues that failed to load (Find, when some failed) |
 | `?` | toggle full help (it lists only the keys that work on the current screen) |
 | `esc`, `q` | go back one view (or close the filter); `q` on the top level and `ctrl+c` quit |
 

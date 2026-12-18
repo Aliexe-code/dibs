@@ -28,6 +28,8 @@ type Options struct {
 	OnError          func(error)                                // poll errors; nil means Run returns the first poll error
 	Now              func() time.Time                           // nil means time.Now
 	Sleep            func(context.Context, time.Duration) error // nil means a real, ctx-aware sleep
+	Find             find.Options                               // passed to every find.Run (retries, request budget per poll, progress)
+	OnPoll           func(poll int, res find.Result)            // called after each successful poll; nil means none
 }
 
 type state struct {
@@ -60,7 +62,7 @@ func Run(ctx context.Context, c *github.Client, q find.Query, opts Options, emit
 
 	for poll := 1; ; poll++ {
 		now := nowFn()
-		res, err := find.Run(ctx, c, q, now)
+		res, err := find.Run(ctx, c, q, now, opts.Find)
 		if err != nil {
 			if ctx.Err() != nil {
 				return nil // cancelled mid-poll (Ctrl-C): a clean stop, not a poll failure
@@ -79,6 +81,22 @@ func Run(ctx context.Context, c *github.Client, q find.Query, opts Options, emit
 				}
 			}
 			newSeen := make(map[string]time.Time, len(res.Candidates))
+			// An issue that failed to load, or was not checked because of the
+			// request budget, is unknown rather than gone: keep what we knew,
+			// or it would be announced again once it loads.
+			keep := func(url string) {
+				if at, ok := seen[url]; ok {
+					newSeen[url] = at
+				}
+			}
+			for _, f := range res.Failed {
+				keep(f.URL)
+			}
+			if res.Partial {
+				for url := range seen {
+					keep(url)
+				}
+			}
 			for _, cand := range res.Candidates {
 				if at, ok := seen[cand.URL]; ok {
 					newSeen[cand.URL] = at
@@ -92,6 +110,9 @@ func Run(ctx context.Context, c *github.Client, q find.Query, opts Options, emit
 				if err := saveState(opts.StatePath, seen); err != nil {
 					return err
 				}
+			}
+			if opts.OnPoll != nil {
+				opts.OnPoll(poll, res)
 			}
 		}
 		if opts.Polls > 0 && poll >= opts.Polls {

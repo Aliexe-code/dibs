@@ -84,7 +84,7 @@ func TestRunWatchHelp(t *testing.T) {
 	if err := run(context.Background(), []string{"watch", "-h"}, &out, &errOut); !errors.Is(err, flag.ErrHelp) {
 		t.Fatalf("run(watch -h) = %v, want flag.ErrHelp", err)
 	}
-	for _, want := range []string{"dibs watch", "-label", "-free-only", "-interval", "-once", "-all", "-notify", "-state", "-json"} {
+	for _, want := range []string{"dibs watch", "-label", "-free-only", "-interval", "-once", "-all", "-notify", "-state", "-json", "-verbose", "-retry-failed", "-max-requests"} {
 		if !strings.Contains(errOut.String(), want) {
 			t.Errorf("watch -h output missing %q:\n%s", want, errOut.String())
 		}
@@ -345,4 +345,75 @@ func (w *cancelOnWrite) Write(p []byte) (int, error) {
 		w.cancel()
 	}
 	return n, err
+}
+
+func TestRunWatchVerbosePollLine(t *testing.T) {
+	fake := &fakeFindGitHub{items: twoWatchIssues()}
+	fake.use(t)
+	statePath := filepath.Join(t.TempDir(), "state.json")
+
+	var out, errOut bytes.Buffer
+	args := []string{"watch", "--once", "--verbose", "--state", statePath, "o/r"}
+	if err := run(context.Background(), args, &out, &errOut); err != nil {
+		t.Fatalf("run: %v (stderr: %s)", err, errOut.String())
+	}
+	// One search plus a timeline and a comments request for each of 2 issues.
+	want := "poll 1: scanned 2 issues · kept 2 · dropped: none · errors 0 · 5 requests\n"
+	if !strings.Contains(errOut.String(), want) {
+		t.Errorf("stderr = %q, want it to contain %q", errOut.String(), want)
+	}
+}
+
+func TestRunWatchQuietByDefault(t *testing.T) {
+	fake := &fakeFindGitHub{items: twoWatchIssues()}
+	fake.use(t)
+	var out, errOut bytes.Buffer
+	args := []string{"watch", "--once", "--state", filepath.Join(t.TempDir(), "s.json"), "o/r"}
+	if err := run(context.Background(), args, &out, &errOut); err != nil {
+		t.Fatalf("run: %v", err)
+	}
+	if strings.Contains(errOut.String(), "poll 1:") {
+		t.Errorf("stderr = %q, want no poll line without --verbose", errOut.String())
+	}
+}
+
+func TestRunWatchVerboseListsFailed(t *testing.T) {
+	fake := &fakeFindGitHub{
+		items:        twoWatchIssues(),
+		timelineFail: map[string]int{"o/r#2": http.StatusBadGateway},
+	}
+	fake.use(t)
+	var out, errOut bytes.Buffer
+	args := []string{"watch", "--once", "--verbose", "--retry-failed", "0", "--state", filepath.Join(t.TempDir(), "s.json"), "o/r"}
+	if err := run(context.Background(), args, &out, &errOut); err != nil {
+		t.Fatalf("run: %v", err)
+	}
+	if !strings.Contains(errOut.String(), "failed:\n  o/r#2  ") {
+		t.Errorf("stderr = %q, want the failed list", errOut.String())
+	}
+}
+
+func TestRunWatchMaxRequestsMarksPartial(t *testing.T) {
+	fake := &fakeFindGitHub{items: twoWatchIssues()}
+	fake.use(t)
+	var out, errOut bytes.Buffer
+	args := []string{"watch", "--once", "--verbose", "--max-requests", "1", "--state", filepath.Join(t.TempDir(), "s.json"), "o/r"}
+	if err := run(context.Background(), args, &out, &errOut); err != nil {
+		t.Fatalf("run: %v", err)
+	}
+	if !strings.Contains(errOut.String(), "partial: request budget reached (2 unchecked)") {
+		t.Errorf("stderr = %q, want a partial poll line", errOut.String())
+	}
+}
+
+func TestRunWatchNegativeFlagsAreUsageErrors(t *testing.T) {
+	for _, args := range [][]string{
+		{"watch", "--once", "--retry-failed", "-1", "o/r"},
+		{"watch", "--once", "--max-requests", "-1", "o/r"},
+	} {
+		var out, errOut bytes.Buffer
+		if err := run(context.Background(), args, &out, &errOut); !errors.Is(err, errUsage) {
+			t.Errorf("run(%v) = %v, want usage error", args, err)
+		}
+	}
 }

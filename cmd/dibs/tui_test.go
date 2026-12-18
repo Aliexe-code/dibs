@@ -65,8 +65,8 @@ func TestTUIWithoutScopesWiresEverythingButFind(t *testing.T) {
 	if src.Mine == nil || src.Check == nil || src.Rules == nil || src.Health == nil || src.OpenURL == nil || src.Now == nil {
 		t.Errorf("Mine, Check, Rules, Health, OpenURL and Now must be wired: %+v", *src)
 	}
-	if src.Find != nil {
-		t.Error("Find must stay nil without a scope, so the tab explains how to start")
+	if src.Find != nil || src.RetryFind != nil {
+		t.Error("Find and RetryFind must stay nil without a scope, so the tab explains how to start")
 	}
 }
 
@@ -82,8 +82,8 @@ func TestTUIScopesAndFindFlags(t *testing.T) {
 	if opts.FindQuery != want {
 		t.Errorf("FindQuery = %q, want %q", opts.FindQuery, want)
 	}
-	if src.Find == nil {
-		t.Error("Find must be wired when there are scopes")
+	if src.Find == nil || src.RetryFind == nil {
+		t.Error("Find and RetryFind must be wired when there are scopes")
 	}
 
 	for _, args := range [][]string{{"tui", "--nope"}, {"tui", "--stale-days", "0", "o/r"}, {"tui", "--limit", "0", "o/r"}} {
@@ -158,10 +158,25 @@ func TestTUISourcesCallThroughClientHook(t *testing.T) {
 	if rep, err := src.Mine(ctx); err != nil || rep.User != "alice" {
 		t.Errorf("Mine = %+v, %v", rep, err)
 	}
-	res, err := src.Find(ctx)
+	var last find.Progress
+	res, err := src.Find(ctx, func(p find.Progress) { last = p })
 	if err != nil || len(res.Candidates) != 1 || res.Candidates[0].Number != 7 {
 		t.Fatalf("Find = %+v, %v", res, err)
 	}
+	if last.Scopes != 1 || last.Checked != 1 || last.Total != 1 {
+		t.Errorf("Find progress = %+v, want it forwarded to the UI", last)
+	}
+	mu.Lock()
+	searchesAfterFind := len(searches)
+	mu.Unlock()
+	if again, err := src.RetryFind(ctx, res); err != nil || len(again.Candidates) != 1 {
+		t.Errorf("RetryFind = %+v, %v", again, err)
+	}
+	mu.Lock()
+	if len(searches) != searchesAfterFind {
+		t.Errorf("RetryFind searched again: %q", searches)
+	}
+	mu.Unlock()
 	if rep, err := src.Check(ctx, github.IssueRef{Repo: "o/r", Number: 5}); err != nil || rep.Number != 5 || rep.Verdict != check.Free {
 		t.Errorf("Check = %+v, %v", rep, err)
 	}

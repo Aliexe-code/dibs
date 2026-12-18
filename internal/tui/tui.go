@@ -34,13 +34,19 @@ import (
 // CLI wires the real adapters; tests pass fakes. Any nil func disables that
 // feature in the UI.
 type Sources struct {
-	Mine    func(ctx context.Context) (mine.Report, error) // own PRs + review requests
-	Find    func(ctx context.Context) (find.Result, error) // query fixed by the CLI flags
-	Check   func(ctx context.Context, ref github.IssueRef) (check.Report, error)
-	Rules   func(ctx context.Context, repo string) (rules.Report, error)
-	Health  func(ctx context.Context, repo string) (health.Report, error)
-	OpenURL func(url string) error // opens the browser
-	Now     func() time.Time
+	Mine func(ctx context.Context) (mine.Report, error) // own PRs + review requests
+	// Find runs the search fixed by the CLI flags. It may call progress (from
+	// any goroutine, but never concurrently with itself) to report how far the
+	// scan has got; the UI never makes it wait.
+	Find func(ctx context.Context, progress func(find.Progress)) (find.Result, error)
+	// RetryFind re-checks only the issues in prev.Failed and returns prev with
+	// them merged in. Nil means the F key does nothing.
+	RetryFind func(ctx context.Context, prev find.Result) (find.Result, error)
+	Check     func(ctx context.Context, ref github.IssueRef) (check.Report, error)
+	Rules     func(ctx context.Context, repo string) (rules.Report, error)
+	Health    func(ctx context.Context, repo string) (health.Report, error)
+	OpenURL   func(url string) error // opens the browser
+	Now       func() time.Time
 }
 
 // Options configures what the UI shows.
@@ -72,11 +78,19 @@ type mineLoaded struct {
 	err error
 }
 
-// findLoaded is the result of one load of Sources.Find, with the same seq rule.
+// findLoaded is the result of one load of Sources.Find (or of a retry of its
+// failed issues), with the same seq rule.
 type findLoaded struct {
+	seq   int
+	res   find.Result
+	err   error
+	retry bool // the load was an F retry: an error keeps the list and goes to the footer
+}
+
+// findProgressMsg is the latest progress of the Find load with this seq.
+type findProgressMsg struct {
 	seq int
-	res find.Result
-	err error
+	p   find.Progress
 }
 
 // screenLoaded is the result of a load started by a view on the stack (a
@@ -135,6 +149,8 @@ type model struct {
 	findSeq  int
 	findLoad loadState
 	findRes  find.Result
+	findProg find.Progress        // latest progress of the Find load in flight
+	findCh   <-chan find.Progress // where that load's progress arrives; closed when it ends
 
 	screenSeq   int // newest load of any stacked view
 	nextID      int
@@ -261,13 +277,75 @@ func (m *model) loadFind() tea.Cmd {
 	if m.src.Find == nil {
 		return nil
 	}
+	return m.startFind(m.src.Find, false)
+}
+
+// retryFailed re-checks the failed issues of the Find tab, if there are any.
+func (m *model) retryFailed() tea.Cmd {
+	if m.src.RetryFind == nil || m.tab != tabFind || m.top() != nil || m.findLoad.loading || len(m.findRes.Failed) == 0 {
+		return nil
+	}
+	retry, prev := m.src.RetryFind, m.findRes
+	return m.startFind(func(ctx context.Context, _ func(find.Progress)) (find.Result, error) {
+		return retry(ctx, prev)
+	}, true)
+}
+
+// startFind runs fetch as the newest Find load. Progress goes through a
+// one-slot channel that always holds the latest value, so a slow UI can never
+// stall the scan: Update never blocks and neither does the progress callback.
+func (m *model) startFind(fetch func(context.Context, func(find.Progress)) (find.Result, error), retry bool) tea.Cmd {
 	m.findSeq++
-	seq, ctx, fetch, wasBusy := m.findSeq, m.ctx, m.src.Find, m.busy()
+	seq, ctx, wasBusy := m.findSeq, m.ctx, m.busy()
 	m.findLoad.loading, m.findLoad.err = true, nil
-	return m.withSpinner(func() tea.Msg {
-		res, err := fetch(ctx)
-		return findLoaded{seq: seq, res: res, err: err}
-	}, wasBusy)
+	m.findProg = find.Progress{}
+	ch := make(chan find.Progress, 1)
+	m.findCh = ch
+	run := func() tea.Msg {
+		defer close(ch)
+		res, err := fetch(ctx, latestWins(ch))
+		return findLoaded{seq: seq, res: res, err: err, retry: retry}
+	}
+	return m.withSpinner(tea.Batch(run, waitProgress(seq, ch)), wasBusy)
+}
+
+// latestWins returns a progress callback that never blocks: when the channel
+// is full the older value is dropped for the new one. It must only be called
+// from one goroutine at a time, which find guarantees.
+func latestWins(ch chan find.Progress) func(find.Progress) {
+	return func(p find.Progress) {
+		for {
+			select {
+			case ch <- p:
+				return
+			default:
+			}
+			select {
+			case <-ch:
+			default:
+			}
+		}
+	}
+}
+
+// waitProgress waits for the next progress value of load seq. It returns nil
+// once the channel is closed, which ends the chain.
+func waitProgress(seq int, ch <-chan find.Progress) tea.Cmd {
+	return func() tea.Msg {
+		p, ok := <-ch
+		if !ok {
+			return nil
+		}
+		return findProgressMsg{seq: seq, p: p}
+	}
+}
+
+func (m *model) onFindProgress(msg findProgressMsg) tea.Cmd {
+	if msg.seq != m.findSeq || !m.findLoad.loading {
+		return nil
+	}
+	m.findProg = msg.p
+	return waitProgress(msg.seq, m.findCh)
 }
 
 // ensureFind loads the Find tab the first time it is shown.
@@ -294,6 +372,8 @@ func (m *model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		cmd = m.onMineLoaded(msg)
 	case findLoaded:
 		cmd = m.onFindLoaded(msg)
+	case findProgressMsg:
+		cmd = m.onFindProgress(msg)
 	case screenLoaded:
 		m.onScreenLoaded(msg)
 	case openedMsg:
@@ -351,6 +431,10 @@ func (m *model) onFindLoaded(msg findLoaded) tea.Cmd {
 	}
 	m.findLoad.loading = false
 	if msg.err != nil {
+		if msg.retry {
+			m.setStatus("retry failed: "+msg.err.Error(), true)
+			return nil
+		}
 		m.findLoad.err = msg.err
 		return nil
 	}
@@ -418,6 +502,8 @@ func (m *model) onKey(msg tea.KeyPressMsg) tea.Cmd {
 		m.help.ShowAll = !m.help.ShowAll
 	case key.Matches(msg, k.refresh):
 		return m.refresh()
+	case key.Matches(msg, k.retryFailed):
+		return m.retryFailed()
 	case key.Matches(msg, k.open):
 		return m.openSelected()
 	case key.Matches(msg, k.copy):

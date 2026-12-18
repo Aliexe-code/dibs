@@ -97,7 +97,7 @@ func Issues(ctx context.Context, c *github.Client, repo string, opts IssuesOptio
 	res := IssuesResult{Issues: []Issue{}, Rejected: map[check.Verdict]int{}}
 	seen := map[string]bool{}
 	for _, q := range []find.Query{byLabel, byTitle} {
-		found, err := find.Run(ctx, c, q, now)
+		found, err := find.Run(ctx, c, q, now, find.Options{})
 		if err != nil {
 			return IssuesResult{}, err
 		}
