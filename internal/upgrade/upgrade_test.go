@@ -37,6 +37,8 @@ type releaseServer struct {
 	archive []byte
 	// latestStatus overrides the API status when non-zero.
 	latestStatus int
+	// archiveStatus overrides the archive download status when non-zero.
+	archiveStatus int
 }
 
 func newReleaseServer(t *testing.T) *releaseServer {
@@ -53,6 +55,10 @@ func newReleaseServer(t *testing.T) *releaseServer {
 	})
 	mux.HandleFunc("/download/"+tag+"/"+asset, func(w http.ResponseWriter, r *http.Request) {
 		rs.requests.Add(1)
+		if rs.archiveStatus != 0 {
+			w.WriteHeader(rs.archiveStatus)
+			return
+		}
 		w.Write(rs.archive)
 	})
 	mux.HandleFunc("/download/"+tag+"/checksums.txt", func(w http.ResponseWriter, r *http.Request) {
@@ -254,6 +260,22 @@ func TestRunLatestReleaseErrors(t *testing.T) {
 	_, err := Run(context.Background(), rs.deps(t), Options{Dir: t.TempDir()})
 	if err == nil || !strings.Contains(err.Error(), "403") {
 		t.Fatalf("err = %v, want an HTTP 403", err)
+	}
+}
+
+// A release published before its binaries finished uploading must say so,
+// not just report a 404.
+func TestRunMissingAssetSaysTryAgain(t *testing.T) {
+	rs := newReleaseServer(t)
+	rs.archiveStatus = http.StatusNotFound
+	_, err := Run(context.Background(), rs.deps(t), Options{Dir: t.TempDir()})
+	if err == nil {
+		t.Fatal("err = nil, want a missing download")
+	}
+	for _, want := range []string{tag + " has no linux/amd64 download yet", "try again in a few minutes"} {
+		if !strings.Contains(err.Error(), want) {
+			t.Errorf("err = %q, want it to contain %q", err, want)
+		}
 	}
 }
 

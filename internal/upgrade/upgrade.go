@@ -235,6 +235,12 @@ func (d Deps) install(ctx context.Context, tag, target string) error {
 
 	archive := filepath.Join(tmp, asset)
 	if err := d.download(ctx, base+"/"+asset, archive); err != nil {
+		if errors.Is(err, errNotFound) {
+			// A release is visible as soon as it is published, a minute or two
+			// before its binaries finish uploading.
+			return fmt.Errorf("dibs %s has no %s/%s download yet; its binaries may still be uploading, try again in a few minutes (%w)",
+				tag, d.GOOS, d.GOARCH, err)
+		}
 		return err
 	}
 	sums := filepath.Join(tmp, "checksums.txt")
@@ -273,6 +279,9 @@ func assetName(version, goos, goarch string) string {
 	return fmt.Sprintf("dibs_%s_%s_%s.tar.gz", version, goos, goarch)
 }
 
+// errNotFound is a download that answered 404 Not Found.
+var errNotFound = errors.New("404 Not Found")
+
 func (d Deps) download(ctx context.Context, url, path string) error {
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, url, nil)
 	if err != nil {
@@ -284,6 +293,9 @@ func (d Deps) download(ctx context.Context, url, path string) error {
 		return fmt.Errorf("downloading %s: %w", url, err)
 	}
 	defer resp.Body.Close()
+	if resp.StatusCode == http.StatusNotFound {
+		return fmt.Errorf("downloading %s: %w", url, errNotFound)
+	}
 	if resp.StatusCode != http.StatusOK {
 		return fmt.Errorf("downloading %s: %s", url, resp.Status)
 	}

@@ -78,6 +78,10 @@ dibs upgrade
 - `dibs upgrade --dir /usr/local/bin` installs somewhere else; writing there usually needs `sudo`.
 - `dibs upgrade --check` only reports whether a newer release exists.
 
+Right after a release is published its binaries take a minute or two to upload. If `dibs upgrade`
+runs in that window it says the release has no download for your platform yet; run it again a few
+minutes later.
+
 Homebrew installs are upgraded with `brew upgrade dibs` (`dibs upgrade` refuses to overwrite them);
 an install from `go install` is updated by running `go install
 github.com/Aliexe-code/dibs/cmd/dibs@latest` again.
@@ -220,6 +224,11 @@ directory), `--json` (one JSON object per new issue), `--retry-failed N` (defaul
 `poll 3: scanned 120 issues · kept 8 · dropped: CLAIMED 90 · errors 1 · 85 requests`, followed
 by the failed issues in the same format as `find`. An issue that failed to load, or that a partial
 poll did not reach, keeps its place in the state file, so it is not announced again once it loads.
+
+`dibs watch` and the TUI's Watch tab share the state file, and a `<state>.lock` file next to it
+keeps two polls from writing it at once. A running poll keeps the lock fresh; a lock left behind
+by a watch that crashed or was killed is taken over after two minutes, so a later watch never
+waits on it forever.
 
 ### `dibs who [flags] <owner/repo> <path>`
 
@@ -633,6 +642,12 @@ directory (Linux; on macOS use `--no-cache` instead):
 ```sh
 XDG_CACHE_HOME=/tmp/dibs-cache go run ./cmd/dibs find etcd-io/etcd --label "good first issue"
 ```
+
+Releases (maintainers): push the tag and let the release workflow create the GitHub release
+with its binaries; add the hand-written notes afterwards with `gh release edit <tag> --notes-file
+<file>`. Creating the release by hand first makes it "latest" before its binaries exist, and
+`dibs upgrade` fails for anyone who runs it in that window. CI jobs have time limits, and a newer
+push cancels an older run, so a job stuck waiting for a runner cannot keep a branch pending forever.
 
 Core packages use only the Go standard library. Charm (Bubble Tea, Bubbles, Lip Gloss) is allowed
 only in `internal/tui` and `cmd/dibs/tui.go`, and a test enforces this

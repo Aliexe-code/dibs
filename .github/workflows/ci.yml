@@ -8,9 +8,17 @@ on:
 permissions:
   contents: read
 
+# A newer push to the same branch or PR cancels the older run, so a job stuck
+# waiting for a runner (macOS queues can take long) never keeps a branch
+# pending forever.
+concurrency:
+  group: ci-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
 jobs:
   test:
     runs-on: ubuntu-latest
+    timeout-minutes: 15
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-go@v5
@@ -28,6 +36,7 @@ jobs:
   upgrade:
     name: upgrade (${{ matrix.os }})
     runs-on: ${{ matrix.os }}
+    timeout-minutes: 15
     strategy:
       fail-fast: false
       matrix:
