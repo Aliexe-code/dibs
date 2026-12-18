@@ -158,8 +158,9 @@ type model struct {
 	sized         bool // a WindowSizeMsg has arrived
 	bodyH         int
 
-	tab   tab
-	stack []*screen // views pushed on top of the tab, top last
+	tab           tab
+	stack         []*screen // views pushed on top of the tab, top last
+	targetHistory []string  // go-to targets, newest first, at most maxTargets
 
 	seq  int // newest Mine load; older results are stale
 	load loadState
@@ -636,6 +637,9 @@ func (m *model) onKey(msg tea.KeyPressMsg) tea.Cmd {
 		return m.retryFailed()
 	case key.Matches(msg, k.search) && top == nil && m.tab == tabFind:
 		m.openSearchPrompt()
+		return nil
+	case key.Matches(msg, k.gotoTarget):
+		m.openGotoPrompt()
 		return nil
 	case key.Matches(msg, k.save) && top == nil && m.tab == tabFind:
 		m.openNamePrompt()

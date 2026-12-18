@@ -17,6 +17,7 @@ type promptKind int
 const (
 	promptSearch promptKind = iota // s: a search line
 	promptName                     // S: a name to save the current search under
+	promptGoto                     // g: an issue or repo to jump to
 )
 
 // Examples shown to people who have not searched yet.
@@ -25,18 +26,26 @@ const (
 	placeholderLine = `org:etcd-io --label "good first issue" --days 30`
 )
 
-// prompt is the one-line input on the Find tab: a search line or a name.
+// exampleTarget is what the go-to prompt suggests when there is no history.
+const exampleTarget = "https://github.com/etcd-io/bbolt/issues/1400 or etcd-io/bbolt"
+
+// prompt is the one-line input the UI opens: a search line, a name to save a
+// search under, or a go-to target.
 type prompt struct {
 	kind  promptKind
 	input textinput.Model
 	err   string // shown under the input; the prompt stays open
 	pick  int    // index into entries(), -1 = nothing picked
+	stash string // what was typed before the go-to history was recalled
 }
 
 // label is the word in front of the input.
 func (p *prompt) label() string {
-	if p.kind == promptName {
+	switch p.kind {
+	case promptName:
 		return "save as"
+	case promptGoto:
+		return "go to"
 	}
 	return "search"
 }
@@ -136,10 +145,15 @@ func (m *model) promptKey(msg tea.KeyPressMsg) tea.Cmd {
 		return nil
 	case key.Matches(msg, k.promptRun) && p.kind == promptSearch:
 		return m.submitSearch()
+	case key.Matches(msg, k.promptRun) && p.kind == promptGoto:
+		return m.submitGoto()
 	case key.Matches(msg, k.promptRun):
 		return m.submitName()
 	case p.kind == promptSearch && key.Matches(msg, k.promptPick):
 		m.movePick(msg.String() == "down")
+		return nil
+	case p.kind == promptGoto && key.Matches(msg, k.promptRecall):
+		m.recallTarget(msg.String() == "down")
 		return nil
 	case p.kind == promptSearch && key.Matches(msg, k.promptDefault):
 		return m.toggleDefault()
@@ -250,6 +264,8 @@ func (m *model) promptBody() string {
 	}
 	if p.kind == promptName {
 		lines = append(lines, "  "+m.th.muted.Render("search: "+m.queryLine))
+	} else if p.kind == promptGoto {
+		lines = append(lines, m.targetLines()...)
 	} else {
 		lines = append(lines, m.entryLines()...)
 	}

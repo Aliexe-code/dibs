@@ -38,6 +38,7 @@ type screen struct {
 	repo   string       // screenRules, screenHealth
 	rules  rules.Report
 	health health.Report
+	from   string // screenIssue breadcrumb: "" for Find, "Go to" for the g prompt
 
 	load loadState
 	seq  int // newest load of this view; older results are dropped
@@ -85,9 +86,16 @@ func (m *model) drill(kind screenKind) tea.Cmd {
 		m.setStatus("nothing selected", true)
 		return nil
 	}
-	if t := m.top(); t != nil && t.kind == kind {
+	if t := m.top(); t != nil && t.kind == kind && t.repoName() == repo {
 		return nil // already looking at it
 	}
+	return m.openRepo(kind, repo)
+}
+
+// openRepo pushes the rules or health view of repo, from the cache when this
+// session already fetched it. It is how both the r and h keys and the go-to
+// prompt open a repository.
+func (m *model) openRepo(kind screenKind, repo string) tea.Cmd {
 	s := &screen{kind: kind, repo: repo}
 	switch kind {
 	case screenRules:
@@ -176,7 +184,11 @@ func (m *model) onScreenLoaded(msg screenLoaded) {
 	if msg.err != nil {
 		s.load.err = msg.err
 		if s.kind == screenIssue {
-			m.setStatus("recheck failed: "+msg.err.Error(), true)
+			if s.load.loaded {
+				m.setStatus("recheck failed: "+msg.err.Error(), true)
+			} else {
+				m.setStatus("could not load "+ref(s.issue.Repo, s.issue.Number)+": "+msg.err.Error(), true)
+			}
 		}
 		return
 	}
@@ -199,7 +211,7 @@ func (m *model) content(s *screen) string {
 	case screenPR:
 		lines = m.prLines(s.pr, inner)
 	case screenIssue:
-		lines = m.issueLines(s.issue, inner)
+		lines = m.issueScreenLines(s, inner)
 	case screenRules:
 		lines = m.repoLines("Rules", s, inner, m.rulesLines)
 	case screenHealth:
@@ -256,6 +268,25 @@ func (m *model) prLines(p mine.PR, inner int) []string {
 	return lines
 }
 
+// issueScreenLines wraps the check report with its breadcrumb, and shows the
+// loading or error message until the report is there.
+func (m *model) issueScreenLines(s *screen, inner int) []string {
+	from := s.from
+	if from == "" {
+		from = "Find"
+	}
+	lines := []string{m.crumb(from, ref(s.issue.Repo, s.issue.Number)), ""}
+	switch {
+	case !s.load.loaded && s.load.err != nil:
+		return append(lines,
+			lipgloss.NewStyle().Width(inner).Render(m.th.err.Render("Could not load: "+s.load.err.Error())),
+			"", m.th.muted.Render("press R to retry"))
+	case !s.load.loaded:
+		return append(lines, m.spin.View()+" Loading "+ref(s.issue.Repo, s.issue.Number)+"…")
+	}
+	return append(lines, m.issueLines(s.issue, inner)...)
+}
+
 // issueLines is the check report: verdict and advice, facts, claims, linked PRs
 // and the last comments.
 func (m *model) issueLines(r check.Report, inner int) []string {
@@ -265,8 +296,6 @@ func (m *model) issueLines(r check.Report, inner int) []string {
 		labels = strings.Join(r.Labels, ", ")
 	}
 	lines := []string{
-		m.crumb("Find", ref(r.Repo, r.Number)),
-		"",
 		lipgloss.NewStyle().Bold(true).Width(inner).Render(textfmt.OneLine(r.Title)),
 		"",
 		m.hang("URL", r.URL, inner),
