@@ -5,11 +5,14 @@ package tui
 import (
 	"fmt"
 	"strings"
+	"time"
 
 	"charm.land/bubbles/v2/key"
 	tea "charm.land/bubbletea/v2"
 	"charm.land/lipgloss/v2"
 	"github.com/charmbracelet/x/ansi"
+
+	"github.com/Aliexe-code/dibs/internal/textfmt"
 )
 
 // headerHeight is the title line plus the tab bar.
@@ -43,7 +46,7 @@ func (m *model) header() string {
 	if user != "" {
 		s += " · " + user
 	}
-	if m.tab == tabFind && m.queryLine != "" && m.top() == nil {
+	if (m.tab == tabFind || m.tab == tabWatch) && m.queryLine != "" && m.top() == nil {
 		if name := m.savedNameOf(m.queryLine); name != "" {
 			s += " · " + name
 		} else {
@@ -57,7 +60,10 @@ func (m *model) header() string {
 }
 
 func (m *model) tabBar() string {
-	names := [numTabs]string{"1 My PRs", "2 Find", "3 Review requests"}
+	names := [numTabs]string{"1 My PRs", "2 Find", "3 Review requests", "4 Watch"}
+	if n := m.watchUnseen(); n > 0 {
+		names[tabWatch] += fmt.Sprintf(" (%d)", n)
+	}
 	parts := make([]string, numTabs)
 	for i, n := range names {
 		if tab(i) == m.tab {
@@ -93,6 +99,9 @@ func (m *model) helpSet() helpSet {
 	case m.stateOf(m.tab) == stateNoQuery:
 		return m.keys.helpFor(helpFindIdle)
 	case !m.showingList():
+		if m.tab == tabWatch && m.watchLoad.loaded {
+			return m.keys.helpFor(helpWatchEmpty).with(m.searchKeys()...)
+		}
 		return m.keys.helpFor(helpIdle).with(m.searchKeys()...)
 	case m.tab == tabReview:
 		return m.keys.helpFor(helpReview)
@@ -100,21 +109,27 @@ func (m *model) helpSet() helpSet {
 		return m.keys.helpFor(helpFindFailed).with(m.searchKeys()...)
 	case m.tab == tabFind:
 		return m.keys.helpFor(helpFind).with(m.searchKeys()...)
+	case m.tab == tabWatch:
+		return m.keys.helpFor(helpWatch).with(m.searchKeys()...)
 	}
 	return m.keys.helpFor(helpMine)
 }
 
-// searchKeys are the keys that search from the Find tab: s when searching is
-// possible, and S when there is a search to save and somewhere to save it.
+// searchKeys are the keys that search from the Find and Watch tabs: s when
+// searching is possible, and S (Find only) when there is a search to save and
+// somewhere to save it.
 func (m *model) searchKeys() []key.Binding {
-	if m.tab != tabFind || m.src.ParseQuery == nil || m.src.Find == nil {
-		return nil
+	switch {
+	case m.tab == tabFind && m.src.ParseQuery != nil && m.src.Find != nil:
+		keys := []key.Binding{m.keys.search}
+		if m.queryLine != "" && m.src.Searches != nil && m.cfgErr == nil {
+			keys = append(keys, m.keys.save)
+		}
+		return keys
+	case m.tab == tabWatch && m.src.ParseQuery != nil && m.src.Watch != nil:
+		return []key.Binding{m.keys.search}
 	}
-	keys := []key.Binding{m.keys.search}
-	if m.queryLine != "" && m.src.Searches != nil && m.cfgErr == nil {
-		keys = append(keys, m.keys.save)
-	}
-	return keys
+	return nil
 }
 
 // promptHelp is the help while a prompt is open: only the keys that would do
@@ -151,10 +166,47 @@ func (m *model) statusLine() string {
 		s = m.scrollHint(m.top())
 	case m.tab == tabFind && m.findLoad.loaded:
 		s = m.findSummary()
+	case m.tab == tabWatch:
+		s = m.watchSummary()
 	case m.tab != tabFind && m.load.loaded && len(m.rep.Notes) > 0:
 		s = m.th.muted.Render("note: " + strings.Join(m.rep.Notes, " · "))
 	}
 	return " " + ansi.Truncate(s, max(m.width-2, 1), "…")
+}
+
+// watchSummary is the Watch tab's footer: the last poll's error (if any), when
+// the next check is due, and the last successful poll's summary.
+func (m *model) watchSummary() string {
+	var parts []string
+	dots := m.th.muted.Render(" · ")
+	if m.watchErr != nil {
+		parts = append(parts, m.th.err.Render("poll failed: "+textfmt.OneLine(m.watchErr.Error())))
+	}
+	if next := m.nextCheckText(); next != "" {
+		parts = append(parts, m.th.muted.Render(next))
+	}
+	if m.watchLast != "" {
+		parts = append(parts, m.th.muted.Render(m.watchLast))
+	}
+	if len(parts) == 0 {
+		return ""
+	}
+	return strings.Join(parts, dots)
+}
+
+// nextCheckText is "next check in 7m" for the footer.
+func (m *model) nextCheckText() string {
+	if m.watchNext.IsZero() {
+		return ""
+	}
+	left := m.watchNext.Sub(m.src.Now())
+	switch {
+	case left <= 0:
+		return "next check due"
+	case left < time.Minute:
+		return "next check in <1m"
+	}
+	return fmt.Sprintf("next check in %dm", int((left+time.Minute-1)/time.Minute))
 }
 
 // canRetry reports whether F would re-check some failed issues.
@@ -177,13 +229,23 @@ func (m *model) findSummary() string {
 	return m.th.muted.Render(summary)
 }
 
-// progressSuffix is " 37/120" while a Find load with known progress is in
-// flight on the Find tab, else "".
+// progressSuffix is " 37/120" while a Find or Watch scan with known progress
+// is in flight on its tab, else "".
 func (m *model) progressSuffix() string {
-	if !m.findLoad.loading || m.tab != tabFind || m.top() != nil || m.findProg.Total == 0 {
+	if m.top() != nil {
 		return ""
 	}
-	return fmt.Sprintf(" %d/%d", m.findProg.Checked, m.findProg.Total)
+	switch m.tab {
+	case tabFind:
+		if m.findLoad.loading && m.findProg.Total > 0 {
+			return fmt.Sprintf(" %d/%d", m.findProg.Checked, m.findProg.Total)
+		}
+	case tabWatch:
+		if m.watchLoad.loading && m.watchProg.Total > 0 {
+			return fmt.Sprintf(" %d/%d", m.watchProg.Checked, m.watchProg.Total)
+		}
+	}
+	return ""
 }
 
 // hasContent reports whether something is already on screen to refresh, as
@@ -192,8 +254,11 @@ func (m *model) hasContent() bool {
 	if top := m.top(); top != nil {
 		return top.load.loaded
 	}
-	if m.tab == tabFind {
+	switch m.tab {
+	case tabFind:
 		return m.findLoad.loaded
+	case tabWatch:
+		return m.watchLoad.loaded
 	}
 	return m.load.loaded
 }
@@ -215,17 +280,26 @@ func (m *model) body() string {
 	}
 	switch m.stateOf(m.tab) {
 	case stateUnavailable:
-		if m.tab == tabFind {
+		switch m.tab {
+		case tabFind:
 			return m.message("Nothing to search yet. Start dibs with a scope, for example:", "",
 				"  "+m.th.accent.Render(`dibs tui org:etcd-io --label "good first issue"`))
+		case tabWatch:
+			return m.message("The Watch tab is not available.")
 		}
 		return m.message("My PRs and review requests are not available.")
 	case stateNoQuery:
+		if m.tab == tabWatch {
+			return m.message("No search to watch yet. Press s to search or pick a saved search, for example:", "", "  "+m.th.accent.Render(exampleQuery))
+		}
 		return m.message("No search yet. Press s to search, for example:", "", "  "+m.th.accent.Render(exampleQuery))
 	case stateError:
 		err := m.load.err
-		if m.tab == tabFind {
+		switch m.tab {
+		case tabFind:
 			err = m.findLoad.err
+		case tabWatch:
+			err = m.watchErr
 		}
 		return m.message(m.th.err.Render("Could not load: "+err.Error()), "", m.th.muted.Render("press R to retry"))
 	case stateLoading:
@@ -246,6 +320,14 @@ func (m *model) loadingText() string {
 			return "Searching " + m.queryLine + "…"
 		}
 		return "Searching…"
+	case tabWatch:
+		if m.watchProg.Total > 0 {
+			return fmt.Sprintf("Checking %d/%d…", m.watchProg.Checked, m.watchProg.Total)
+		}
+		if m.queryLine != "" {
+			return "Checking " + m.queryLine + "…"
+		}
+		return "Checking…"
 	case tabReview:
 		return "Loading review requests…"
 	}
@@ -259,6 +341,17 @@ func (m *model) emptyText() string {
 			return "No free issues found for " + m.queryLine + "."
 		}
 		return "No free issues found."
+	case tabWatch:
+		if m.watchAll {
+			if m.queryLine != "" {
+				return "No free issues found for " + m.queryLine + "."
+			}
+			return "No free issues found."
+		}
+		if m.queryLine != "" {
+			return "No new issues yet for " + m.queryLine + ". Press a to show all current."
+		}
+		return "No new issues yet. Press a to show all current."
 	case tabReview:
 		return "Nobody has asked for your review."
 	}

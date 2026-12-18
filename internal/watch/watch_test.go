@@ -87,7 +87,19 @@ func (f *fakeGitHub) setTimelineStatus(key string, status int) {
 
 func (f *fakeGitHub) client(t *testing.T) *github.Client {
 	t.Helper()
-	srv := httptest.NewServer(http.HandlerFunc(f.handle))
+	return f.clientAround(t, nil)
+}
+
+// clientAround is client with wrap called before each request is handled, so a
+// test can change the world while a poll is in flight.
+func (f *fakeGitHub) clientAround(t *testing.T, wrap func()) *github.Client {
+	t.Helper()
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if wrap != nil {
+			wrap()
+		}
+		f.handle(w, r)
+	}))
 	t.Cleanup(srv.Close)
 	c := github.New("")
 	c.BaseURL = srv.URL
@@ -624,15 +636,14 @@ func TestRunSleepErrorReturned(t *testing.T) {
 
 func TestRunSaveErrorAlwaysReturned(t *testing.T) {
 	fake := &fakeGitHub{items: []github.Issue{issue("o/r", 1, "First bug", daysAgo(5))}}
-	c := fake.client(t)
 	dir := t.TempDir()
 	statePath := filepath.Join(dir, "state.json")
-	// Replace the state dir with a regular file between load and save, so
-	// saving fails when it tries to create the parent directory.
-	emit := func(check.Report) {
+	// Replace the state dir with a regular file while the poll runs, so saving
+	// fails when it tries to create the parent directory.
+	c := fake.clientAround(t, func() {
 		_ = os.RemoveAll(dir)
 		_ = os.WriteFile(dir, []byte("x"), 0o644)
-	}
+	})
 	var pollErrs []error
 	err := Run(context.Background(), c, findQuery(), Options{
 		Polls:            1,
@@ -640,7 +651,7 @@ func TestRunSaveErrorAlwaysReturned(t *testing.T) {
 		AnnounceExisting: true,
 		Now:              fixedNow,
 		OnError:          func(err error) { pollErrs = append(pollErrs, err) },
-	}, emit)
+	}, func(check.Report) {})
 	if err == nil {
 		t.Fatal("Run: want save error, got nil")
 	}
@@ -681,16 +692,15 @@ func TestRunSaveTempErrorReturned(t *testing.T) {
 
 func TestRunSaveRenameErrorReturned(t *testing.T) {
 	fake := &fakeGitHub{items: []github.Issue{issue("o/r", 1, "First bug", daysAgo(5))}}
-	c := fake.client(t)
 	statePath := filepath.Join(t.TempDir(), "state.json")
-	// Simulate a race: the target path becomes a directory between load and save.
-	emit := func(check.Report) { _ = os.Mkdir(statePath, 0o755) }
+	// Simulate a race: the target path becomes a directory while the poll runs.
+	c := fake.clientAround(t, func() { _ = os.Mkdir(statePath, 0o755) })
 	err := Run(context.Background(), c, findQuery(), Options{
 		Polls:            1,
 		StatePath:        statePath,
 		AnnounceExisting: true,
 		Now:              fixedNow,
-	}, emit)
+	}, func(check.Report) {})
 	if err == nil {
 		t.Fatal("Run: want rename error, got nil")
 	}
@@ -959,5 +969,277 @@ func TestRunPassesFindOptions(t *testing.T) {
 	}
 	if last.Checked != 1 || last.Requests == 0 {
 		t.Errorf("progress = %+v, want the Find options to reach find.Run", last)
+	}
+}
+
+// The first poll of a state file that does not exist records the current free
+// issues silently: no New, and Current carries every one with its seen time.
+func TestPollerFirstPollIsSilent(t *testing.T) {
+	fake := &fakeGitHub{items: []github.Issue{
+		issue("o/r", 1, "Older bug", daysAgo(10)),
+		issue("o/r", 2, "Newer bug", daysAgo(1)),
+	}}
+	c := fake.client(t)
+	statePath := filepath.Join(t.TempDir(), "state.json")
+	p := NewPoller(c, findQuery(), Options{StatePath: statePath, Now: fixedNow})
+
+	poll, err := p.Poll(context.Background(), nil)
+	if err != nil {
+		t.Fatalf("Poll: %v", err)
+	}
+	if !poll.First || poll.N != 1 {
+		t.Errorf("poll = %+v, want First and N=1", poll)
+	}
+	if len(poll.New) != 0 {
+		t.Errorf("New = %+v, want none on the first poll", poll.New)
+	}
+	if len(poll.Current) != 2 || poll.Current[0].Report.Number != 2 || poll.Current[1].Report.Number != 1 {
+		t.Fatalf("Current = %+v, want #2 then #1 in find order", poll.Current)
+	}
+	for _, f := range poll.Current {
+		if !f.Since.Equal(testNow) {
+			t.Errorf("%s#%d Since = %v, want the poll time", f.Report.Repo, f.Report.Number, f.Since)
+		}
+	}
+	if s := readState(t, statePath); len(s.Seen) != 2 {
+		t.Errorf("seen = %v, want both issues recorded", s.Seen)
+	}
+}
+
+// A later poll reports only what became free since the last one, in find order,
+// and keeps the first-seen time of the issues that were already there.
+func TestPollerSecondPollReportsOnlyNew(t *testing.T) {
+	fake := &fakeGitHub{items: []github.Issue{
+		issue("o/r", 1, "First bug", daysAgo(5)),
+		issue("o/r", 2, "Second bug", daysAgo(5)),
+	}}
+	c := fake.client(t)
+	statePath := filepath.Join(t.TempDir(), "state.json")
+	p := NewPoller(c, findQuery(), Options{StatePath: statePath, Now: fixedNow})
+	if _, err := p.Poll(context.Background(), nil); err != nil {
+		t.Fatalf("poll 1: %v", err)
+	}
+
+	fake.setItems([]github.Issue{
+		issue("o/r", 1, "First bug", daysAgo(5)),
+		issue("o/r", 2, "Second bug", daysAgo(5)),
+		issue("o/r", 3, "Brand new bug", daysAgo(5)),
+	})
+	later := func() time.Time { return testNow.Add(time.Hour) }
+	p.now = later
+	poll, err := p.Poll(context.Background(), nil)
+	if err != nil {
+		t.Fatalf("poll 2: %v", err)
+	}
+	if poll.N != 2 || poll.First {
+		t.Errorf("poll = %+v, want N=2 and not First", poll)
+	}
+	if len(poll.New) != 1 || poll.New[0].Number != 3 {
+		t.Fatalf("New = %+v, want only #3", poll.New)
+	}
+	for _, f := range poll.Current {
+		want := testNow
+		if f.Report.Number == 3 {
+			want = later()
+		}
+		if !f.Since.Equal(want) {
+			t.Errorf("#%d Since = %v, want %v", f.Report.Number, f.Since, want)
+		}
+	}
+}
+
+// AnnounceExisting makes the first poll announce what is already free, as
+// "dibs watch --all" does, while still marking it First.
+func TestPollerAnnounceExisting(t *testing.T) {
+	fake := &fakeGitHub{items: []github.Issue{issue("o/r", 1, "First bug", daysAgo(5))}}
+	c := fake.client(t)
+	p := NewPoller(c, findQuery(), Options{AnnounceExisting: true, Now: fixedNow})
+	poll, err := p.Poll(context.Background(), nil)
+	if err != nil {
+		t.Fatalf("Poll: %v", err)
+	}
+	if !poll.First || len(poll.New) != 1 || poll.New[0].Number != 1 {
+		t.Errorf("poll = %+v, want First with #1 announced", poll)
+	}
+}
+
+// The poller and the CLI loop read and write the same state file, so neither
+// announces an issue the other already did.
+func TestPollerSharesStateWithRun(t *testing.T) {
+	fake := &fakeGitHub{items: []github.Issue{issue("o/r", 1, "First bug", daysAgo(5))}}
+	c := fake.client(t)
+	statePath := filepath.Join(t.TempDir(), "state.json")
+
+	p := NewPoller(c, findQuery(), Options{StatePath: statePath, Now: fixedNow})
+	if _, err := p.Poll(context.Background(), nil); err != nil {
+		t.Fatalf("Poll: %v", err)
+	}
+	// The CLI starts afterwards: it must stay quiet.
+	var emitted []check.Report
+	err := Run(context.Background(), c, findQuery(), Options{
+		Polls: 1, StatePath: statePath, Now: fixedNow,
+	}, func(rep check.Report) { emitted = append(emitted, rep) })
+	if err != nil {
+		t.Fatalf("Run: %v", err)
+	}
+	if len(emitted) != 0 {
+		t.Errorf("Run emitted %+v after the poller seeded the state", emitted)
+	}
+
+	// And the other way round: the CLI seeds, then the poller stays quiet.
+	statePath2 := filepath.Join(t.TempDir(), "state.json")
+	if err := Run(context.Background(), c, findQuery(), Options{
+		Polls: 1, StatePath: statePath2, Now: fixedNow,
+	}, func(check.Report) {}); err != nil {
+		t.Fatalf("Run 2: %v", err)
+	}
+	p2 := NewPoller(c, findQuery(), Options{StatePath: statePath2, Now: fixedNow})
+	poll, err := p2.Poll(context.Background(), nil)
+	if err != nil {
+		t.Fatalf("Poll 2: %v", err)
+	}
+	if poll.First || len(poll.New) != 0 {
+		t.Errorf("poll = %+v, want a non-first poll with nothing new", poll)
+	}
+}
+
+// A failed issue is not in the candidates: its seen time must survive the poll,
+// or it would be announced again once it loads.
+func TestPollerFailedIssueIsNotForgotten(t *testing.T) {
+	fake := &fakeGitHub{items: []github.Issue{
+		issue("o/r", 1, "First bug", daysAgo(5)),
+		issue("o/r", 2, "Second bug", daysAgo(5)),
+	}}
+	c := fake.client(t)
+	statePath := filepath.Join(t.TempDir(), "state.json")
+	p := NewPoller(c, findQuery(), Options{StatePath: statePath, Now: fixedNow})
+	if _, err := p.Poll(context.Background(), nil); err != nil {
+		t.Fatalf("poll 1: %v", err)
+	}
+
+	fake.setTimelineStatus("o/r#1", http.StatusBadGateway)
+	poll, err := p.Poll(context.Background(), nil)
+	if err != nil {
+		t.Fatalf("poll 2: %v", err)
+	}
+	if len(poll.New) != 0 {
+		t.Errorf("New = %+v, want none", poll.New)
+	}
+	if _, ok := readState(t, statePath).Seen["https://github.com/o/r/issues/1"]; !ok {
+		t.Errorf("state lost #1 while its details failed to load")
+	}
+	if len(poll.Result.Failed) != 1 || poll.Result.Failed[0].Number != 1 {
+		t.Errorf("Failed = %+v, want #1", poll.Result.Failed)
+	}
+}
+
+// A partial poll keeps every entry: the issues it did not reach are unknown,
+// not gone.
+func TestPollerPartialPollKeepsSeen(t *testing.T) {
+	fake := &fakeGitHub{items: []github.Issue{
+		issue("o/r", 1, "First bug", daysAgo(5)),
+		issue("o/r", 2, "Second bug", daysAgo(5)),
+	}}
+	c := fake.client(t)
+	statePath := filepath.Join(t.TempDir(), "state.json")
+	preseed := map[string]time.Time{
+		"https://github.com/o/r/issues/1": daysAgo(1),
+		"https://github.com/o/r/issues/2": daysAgo(1),
+		"https://github.com/o/r/issues/7": daysAgo(1),
+	}
+	data, _ := json.Marshal(state{Version: 1, Seen: preseed})
+	if err := os.WriteFile(statePath, data, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	p := NewPoller(c, findQuery(), Options{
+		StatePath: statePath, Now: fixedNow, Find: find.Options{MaxRequests: 1},
+	})
+	poll, err := p.Poll(context.Background(), nil)
+	if err != nil {
+		t.Fatalf("Poll: %v", err)
+	}
+	if !poll.Result.Partial {
+		t.Fatalf("Result = %+v, want a partial poll", poll.Result)
+	}
+	if got := readState(t, statePath).Seen; len(got) != 3 {
+		t.Errorf("state = %v, want all 3 entries kept", got)
+	}
+	if len(poll.New) != 0 {
+		t.Errorf("New = %+v, want none", poll.New)
+	}
+}
+
+// A failed scan leaves the state alone and the poller keeps the attempt count,
+// so the next poll is "poll 2" and still reports what is new.
+func TestPollerPollErrorKeepsState(t *testing.T) {
+	fake := &fakeGitHub{items: []github.Issue{issue("o/r", 1, "First bug", daysAgo(5))}}
+	c := fake.client(t)
+	statePath := filepath.Join(t.TempDir(), "state.json")
+	p := NewPoller(c, findQuery(), Options{StatePath: statePath, Now: fixedNow})
+	if _, err := p.Poll(context.Background(), nil); err != nil {
+		t.Fatalf("poll 1: %v", err)
+	}
+	before := readState(t, statePath)
+
+	fake.setSearchStatus(http.StatusUnprocessableEntity)
+	if _, err := p.Poll(context.Background(), nil); err == nil || !strings.Contains(err.Error(), "o/r") {
+		t.Fatalf("poll 2 err = %v, want the search failure", err)
+	}
+	if after := readState(t, statePath); len(after.Seen) != len(before.Seen) {
+		t.Errorf("state changed by a failed poll: %v -> %v", before.Seen, after.Seen)
+	}
+
+	fake.setSearchStatus(0)
+	fake.setItems([]github.Issue{
+		issue("o/r", 1, "First bug", daysAgo(5)),
+		issue("o/r", 2, "Second bug", daysAgo(5)),
+	})
+	poll, err := p.Poll(context.Background(), nil)
+	if err != nil {
+		t.Fatalf("poll 3: %v", err)
+	}
+	if poll.N != 3 || len(poll.New) != 1 || poll.New[0].Number != 2 {
+		t.Errorf("poll = %+v, want poll 3 announcing only #2", poll)
+	}
+}
+
+// A state file that cannot be read is a *StateError, not a poll failure, so the
+// CLI stops and the TUI can say what is wrong.
+func TestPollerCorruptStateIsStateError(t *testing.T) {
+	fake := &fakeGitHub{}
+	c := fake.client(t)
+	statePath := filepath.Join(t.TempDir(), "state.json")
+	if err := os.WriteFile(statePath, []byte("not json"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	p := NewPoller(c, findQuery(), Options{StatePath: statePath, Now: fixedNow})
+	_, err := p.Poll(context.Background(), nil)
+	var stateErr *StateError
+	if !errors.As(err, &stateErr) {
+		t.Fatalf("err = %v, want a *StateError", err)
+	}
+	if !strings.Contains(err.Error(), "corrupt state") {
+		t.Errorf("err = %q, want it to mention the corrupt state", err.Error())
+	}
+}
+
+// Progress is per poll: each Poll call gets the callback it was given.
+func TestPollerForwardsProgress(t *testing.T) {
+	fake := &fakeGitHub{items: []github.Issue{issue("o/r", 1, "First bug", daysAgo(5))}}
+	c := fake.client(t)
+	p := NewPoller(c, findQuery(), Options{Now: fixedNow})
+	var last find.Progress
+	if _, err := p.Poll(context.Background(), func(pr find.Progress) { last = pr }); err != nil {
+		t.Fatalf("Poll: %v", err)
+	}
+	if last.Checked != 1 || last.Total != 1 || last.Requests == 0 {
+		t.Errorf("progress = %+v, want the poll's scan", last)
+	}
+	last = find.Progress{}
+	if _, err := p.Poll(context.Background(), nil); err != nil {
+		t.Fatalf("Poll 2: %v", err)
+	}
+	if last.Checked != 0 {
+		t.Errorf("progress = %+v after a poll without a callback, want no call", last)
 	}
 }

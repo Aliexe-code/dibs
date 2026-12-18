@@ -11,21 +11,22 @@ import (
 // keyMap holds every binding the root model handles itself. The list widget
 // owns movement and "/" filtering; they appear here only to show help for them.
 type keyMap struct {
-	tab1, tab2, tab3 key.Binding
-	tabs             key.Binding // 1/2/3, help only
-	next, prev       key.Binding
-	open, copy       key.Binding
-	refresh          key.Binding
-	retryFailed      key.Binding // F: re-check the Find issues that failed
-	recheck          key.Binding // c: re-run check on an issue
-	rules, health    key.Binding // r, h: repo drill-down
-	enter            key.Binding
-	back             key.Binding
-	help             key.Binding
-	quit             key.Binding
-	forceQuit        key.Binding
-	search           key.Binding // s: type a new search
-	save             key.Binding // S: save the current search under a name
+	tab1, tab2, tab3, tab4 key.Binding
+	tabs                   key.Binding // 1/2/3/4, help only
+	next, prev             key.Binding
+	open, copy             key.Binding
+	refresh                key.Binding
+	retryFailed            key.Binding // F: re-check the Find issues that failed
+	recheck                key.Binding // c: re-run check on an issue
+	rules, health          key.Binding // r, h: repo drill-down
+	watchAll               key.Binding // a: show all current issues on the Watch tab
+	enter                  key.Binding
+	back                   key.Binding
+	help                   key.Binding
+	quit                   key.Binding
+	forceQuit              key.Binding
+	search                 key.Binding // s: type a new search
+	save                   key.Binding // S: save the current search under a name
 
 	// The search prompt.
 	promptRun, promptSave, promptCancel key.Binding
@@ -42,7 +43,8 @@ func newKeyMap() keyMap {
 		tab1:        key.NewBinding(key.WithKeys("1")),
 		tab2:        key.NewBinding(key.WithKeys("2")),
 		tab3:        key.NewBinding(key.WithKeys("3")),
-		tabs:        key.NewBinding(key.WithKeys("1", "2", "3"), key.WithHelp("1-3", "switch tab")),
+		tab4:        key.NewBinding(key.WithKeys("4")),
+		tabs:        key.NewBinding(key.WithKeys("1", "2", "3", "4"), key.WithHelp("1-4", "switch tab")),
 		next:        key.NewBinding(key.WithKeys("tab"), key.WithHelp("tab", "next tab")),
 		prev:        key.NewBinding(key.WithKeys("shift+tab"), key.WithHelp("shift+tab", "previous tab")),
 		open:        key.NewBinding(key.WithKeys("o"), key.WithHelp("o", "open")),
@@ -66,6 +68,7 @@ func newKeyMap() keyMap {
 		recheck:       key.NewBinding(key.WithKeys("c"), key.WithHelp("c", "recheck")),
 		rules:         key.NewBinding(key.WithKeys("r"), key.WithHelp("r", "rules")),
 		health:        key.NewBinding(key.WithKeys("h"), key.WithHelp("h", "health")),
+		watchAll:      key.NewBinding(key.WithKeys("a"), key.WithHelp("a", "show all current")),
 		scroll:        key.NewBinding(key.WithKeys("up", "down"), key.WithHelp("↑/↓", "scroll")),
 		move:          key.NewBinding(key.WithKeys("up", "down"), key.WithHelp("↑/↓", "move")),
 		filter:        key.NewBinding(key.WithKeys("/"), key.WithHelp("/", "filter")),
@@ -89,6 +92,8 @@ const (
 	helpReview                      // a list whose enter opens the link
 	helpFind                        // the Find list
 	helpFindFailed                  // the Find list while some issues failed to load
+	helpWatch                       // the Watch list
+	helpWatchEmpty                  // the Watch tab, loaded, with nothing to show
 	helpIdle                        // a tab with no list (loading, error, nothing to search)
 	helpPR                          // PR detail
 	helpIssue                       // issue detail
@@ -162,6 +167,22 @@ func (k keyMap) helpFor(c helpCtx) helpSet {
 				{k.open, k.copy},
 				{k.tabs, k.next, k.prev, k.help},
 			},
+		}
+	case helpWatch:
+		return helpSet{
+			short: []key.Binding{k.enter, k.open, k.copy, k.watchAll, k.rules, k.health, k.filter, k.refresh, k.help, k.quit},
+			full: [][]key.Binding{
+				{k.move, k.enter, k.back},
+				{k.tabs, k.next, k.prev},
+				{k.open, k.copy, k.filter},
+				{k.rules, k.health, k.watchAll},
+				{k.refresh, k.help, k.quit},
+			},
+		}
+	case helpWatchEmpty:
+		return helpSet{
+			short: []key.Binding{k.watchAll, k.refresh, k.help, k.quit},
+			full:  [][]key.Binding{{k.watchAll, k.tabs, k.next, k.prev}, {k.refresh, k.help, k.quit}},
 		}
 	}
 	enter := k.enter

@@ -56,6 +56,14 @@ func (i issueItem) FilterValue() string {
 	return fmt.Sprintf("%s#%d %s %s %s", i.c.Repo, i.c.Number, i.c.Title, i.c.Verdict, strings.Join(i.c.Labels, " "))
 }
 
+// watchItem is one row of Watch.
+type watchItem struct{ e watchEntry }
+
+func (i watchItem) FilterValue() string {
+	c := i.e.c
+	return fmt.Sprintf("%s#%d %s %s %s", c.Repo, c.Number, c.Title, c.Verdict, strings.Join(c.Labels, " "))
+}
+
 func issueItems(cs []check.Report) []list.Item {
 	items := make([]list.Item, 0, len(cs))
 	for _, c := range cs {
@@ -102,8 +110,10 @@ type rowDelegate struct {
 	byW     int  // widest "by @author" in the list, capped at maxByCol
 	ageW    int  // widest age of a PR
 	issAgeW int  // widest last-activity age of a Find row
-	verdW   int  // widest verdict of a Find row
+	verdW   int  // widest verdict of a Find or Watch row
 	cmtW    int  // widest comment count of a Find row
+	foundW  int  // widest "found" time of a Watch row
+	hasNew  bool // some Watch row is new, so the "new" column is worth its space
 	updW    int  // widest age of a review request
 	pings   bool // some row is due a ping, so the ping column is worth its space
 }
@@ -125,6 +135,11 @@ func newRowDelegate(th *theme, now func() time.Time, items []list.Item) *rowDele
 			d.verdW = max(d.verdW, len(v.c.Verdict))
 			d.issAgeW = max(d.issAgeW, len(textfmt.Age(now(), v.c.LastActivity)))
 			d.cmtW = max(d.cmtW, len(commentsText(v.c.Comments)))
+		case watchItem:
+			d.repoW = max(d.repoW, ansi.StringWidth(ref(v.e.c.Repo, v.e.c.Number)))
+			d.verdW = max(d.verdW, len(v.e.c.Verdict))
+			d.foundW = max(d.foundW, ansi.StringWidth(foundTime(now(), v.e.found)))
+			d.hasNew = d.hasNew || v.e.unseen
 		case reviewItem:
 			d.repoW = max(d.repoW, ansi.StringWidth(ref(v.r.Repo, v.r.Number)))
 			d.byW = max(d.byW, ansi.StringWidth("by @"+v.r.Author))
@@ -240,6 +255,43 @@ func (d *rowDelegate) Render(w io.Writer, m list.Model, index int, item list.Ite
 		}
 		fmt.Fprint(w, strings.TrimRight(strings.Join(cells, gap), " "))
 
+	case watchItem:
+		e := v.e
+		// NEW verdict repo#n found, then TITLE with what is left; the title is
+		// hidden below minTitleCol, then the repo shrinks.
+		repoW := d.repoW
+		newW := 0
+		if d.hasNew {
+			newW = 3 + colGap // "new" and its gap
+		}
+		fixed := func() int {
+			return markerWidth + newW + d.verdW + colGap + repoW + colGap + d.foundW
+		}
+		left := width - fixed()
+		titleW := 0
+		if left >= colGap+minTitleCol {
+			titleW = left - colGap
+		} else if left < 0 {
+			repoW -= min(max(-left, 0), max(repoW-minRepoCol, 0))
+		}
+		lead := marker
+		if d.hasNew {
+			badge := strings.Repeat(" ", 3)
+			if e.unseen {
+				badge = th.accent.Render("new")
+			}
+			lead += badge + gap
+		}
+		cells := []string{
+			lead + verdictStyle(e.c.Verdict, th).Render(fit(string(e.c.Verdict), d.verdW)),
+			th.muted.Render(fit(ref(e.c.Repo, e.c.Number), repoW)),
+			th.muted.Render(fitRight(foundTime(d.now(), e.found), d.foundW)),
+		}
+		if titleW > 0 {
+			cells = append(cells, title(fit(textfmt.OneLine(e.c.Title), titleW)))
+		}
+		fmt.Fprint(w, strings.TrimRight(strings.Join(cells, gap), " "))
+
 	case reviewItem:
 		r := v.r
 		by := "by @" + r.Author
@@ -260,6 +312,22 @@ func (d *rowDelegate) Render(w io.Writer, m list.Model, index int, item list.Ite
 		cells = append(cells, th.muted.Render("updated "+fitRight(textfmt.Age(d.now(), r.Updated), d.updW)))
 		fmt.Fprint(w, strings.Join(cells, gap))
 	}
+}
+
+// foundTime is when an issue was found free: a clock time today, a date before.
+func foundTime(now, t time.Time) string {
+	if t.IsZero() {
+		return "-"
+	}
+	ny, nm, nd := now.Date()
+	ty, tm, td := t.Date()
+	switch {
+	case ny == ty && nm == tm && nd == td:
+		return t.Format("15:04")
+	case ny == ty:
+		return t.Format("Jan 2")
+	}
+	return t.Format("2006-01-02")
 }
 
 func commentsText(n int) string {
