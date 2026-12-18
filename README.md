@@ -27,7 +27,13 @@ VERDICT  HAS-OPEN-PR
 
 ### Quick install
 
-macOS and Linux:
+With [Homebrew](https://brew.sh) (macOS and Linux):
+
+```sh
+brew install Aliexe-code/tap/dibs
+```
+
+Without Homebrew, on macOS and Linux:
 
 ```sh
 curl -fsSL https://raw.githubusercontent.com/Aliexe-code/dibs/main/install.sh | sh
@@ -77,11 +83,16 @@ Or download an archive for Linux, macOS or Windows (amd64 or arm64) from the
 
 ### Upgrade
 
-Run the installer again, or `go install github.com/Aliexe-code/dibs/cmd/dibs@latest`.
+Use the same tool you installed with:
+
+- Homebrew: `brew upgrade dibs`
+- The installer: run it again.
+- Go: `go install github.com/Aliexe-code/dibs/cmd/dibs@latest`
 
 ### Uninstall
 
-Delete the binary: `~/.local/bin/dibs` (or the `DIBS_INSTALL_DIR` you chose) on macOS and Linux,
+With Homebrew: `brew uninstall dibs`. Otherwise delete the binary: `~/.local/bin/dibs` (or the
+`DIBS_INSTALL_DIR` you chose) on macOS and Linux,
 `%LOCALAPPDATA%\Programs\dibs\dibs.exe` on Windows, `$(go env GOPATH)/bin/dibs` if you used
 `go install`. To remove cached data too, delete `~/.cache/dibs` (Linux), `~/Library/Caches/dibs`
 (macOS) or `%LocalAppData%\dibs` (Windows).
