@@ -218,32 +218,27 @@ func TestIssuesDefaultLimitIs20(t *testing.T) {
 	}
 }
 
-func TestIssuesFreeOnly(t *testing.T) {
+func TestIssuesKeepsOnlyFree(t *testing.T) {
+	assigned := issue(4, "TestD", daysAgo(4))
+	assigned.Assignees = []github.User{{Login: "alice", Type: "User"}}
 	f := &fakeGH{
-		byLabel: []github.Issue{issue(1, "TestA", daysAgo(1)), issue(2, "TestB", daysAgo(2)), issue(3, "TestC", daysAgo(3))},
-		byTitle: []github.Issue{issue(2, "TestB", daysAgo(2))},
+		byLabel: []github.Issue{issue(1, "TestA", daysAgo(1)), issue(2, "TestB", daysAgo(2)), issue(3, "TestC", daysAgo(3)), assigned},
+		byTitle: []github.Issue{assigned},
 		comments: map[int][]github.Comment{
-			2: claim("stale", daysAgo(60)), // silent for weeks
-			3: claim("busy", daysAgo(1)),   // fresh claim
+			2: claim("stale", daysAgo(60)), // an old claim comment is not work
+			3: claim("busy", daysAgo(1)),   // nor is a fresh one
 		},
 	}
-	all, err := Issues(context.Background(), f.client(t), "o/r", IssuesOptions{}, testNow)
+	res, err := Issues(context.Background(), f.client(t), "o/r", IssuesOptions{}, testNow)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if got := numbers(all); !reflect.DeepEqual(got, []int{1, 2}) {
-		t.Errorf("default issues = %v, want FREE and STALE-CLAIM", got)
+	if got := numbers(res); !reflect.DeepEqual(got, []int{1, 2, 3}) {
+		t.Errorf("issues = %v, want [1 2 3]: claim comments stay FREE", got)
 	}
-	free, err := Issues(context.Background(), f.client(t), "o/r", IssuesOptions{FreeOnly: true}, testNow)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if got := numbers(free); !reflect.DeepEqual(got, []int{1}) {
-		t.Errorf("free-only issues = %v, want [1]", got)
-	}
-	want := map[check.Verdict]int{check.StaleClaim: 2, check.Claimed: 1}
-	if !reflect.DeepEqual(free.Rejected, want) {
-		t.Errorf("Rejected = %v, want %v (summed over both searches)", free.Rejected, want)
+	want := map[check.Verdict]int{check.Claimed: 2}
+	if !reflect.DeepEqual(res.Rejected, want) {
+		t.Errorf("Rejected = %v, want %v (summed over both searches)", res.Rejected, want)
 	}
 }
 

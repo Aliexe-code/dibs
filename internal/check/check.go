@@ -2,6 +2,11 @@
 
 // Package check decides whether an issue is free to work on.
 //
+// An issue is FREE when nobody is doing the work: no assignee, no open or
+// sidebar-linked pull request, no commit that references it, no merged fix,
+// and it is not a tracking issue. A comment alone, even "I'll take this",
+// never makes an issue taken (ADR 0004).
+//
 // Evaluate is a pure function over data already fetched from GitHub, so the
 // decision logic is fully unit-testable; Run does the fetching.
 package check
@@ -15,6 +20,7 @@ import (
 	"time"
 
 	"github.com/Aliexe-code/dibs/internal/github"
+	"github.com/Aliexe-code/dibs/internal/textfmt"
 )
 
 // Verdict is the answer to "can I take this issue?".
@@ -22,15 +28,17 @@ type Verdict string
 
 const (
 	Free       Verdict = "FREE"
-	Claimed    Verdict = "CLAIMED"
-	StaleClaim Verdict = "STALE-CLAIM"
+	Claimed    Verdict = "CLAIMED" // assigned to someone
 	HasOpenPR  Verdict = "HAS-OPEN-PR"
+	HasCommit  Verdict = "HAS-COMMIT" // a commit references the issue
 	MaybeFixed Verdict = "MAYBE-FIXED"
 	Tracking   Verdict = "TRACKING"
 	Closed     Verdict = "CLOSED"
 )
 
-// DefaultStaleAfter is how long a claimer may be silent before the claim counts as stale.
+// DefaultStaleAfter is how long an assignee may be silent before dibs calls
+// the assignment stale. A stale assignment still makes the issue CLAIMED;
+// it only changes the advice.
 const DefaultStaleAfter = 21 * 24 * time.Hour
 
 // LinkedPR is a pull request that references the issue.
@@ -43,7 +51,17 @@ type LinkedPR struct {
 	Updated time.Time `json:"updated"`
 }
 
-// Claim is someone who said, or was assigned, that they would work on the issue.
+// LinkedCommit is a commit that references the issue (a "referenced" timeline event).
+type LinkedCommit struct {
+	SHA   string    `json:"sha"`
+	URL   string    `json:"url"`
+	Actor string    `json:"actor"` // who pushed or made the reference
+	At    time.Time `json:"at"`
+}
+
+// Claim is someone who said, or was assigned, that they would work on the
+// issue. Only assignments ("assigned") affect the verdict; comment claims are
+// kept so dibs can show that someone spoke up.
 type Claim struct {
 	User         string    `json:"user"`
 	Via          string    `json:"via"` // "assigned" or "comment"
@@ -67,6 +85,8 @@ type Report struct {
 	Verdict        Verdict          `json:"verdict"`
 	Advice         string           `json:"advice"`
 	LinkedPRs      []LinkedPR       `json:"linked_prs"`
+	SidebarPR      bool             `json:"sidebar_pr,omitempty"` // a PR is linked in the Development sidebar
+	Commits        []LinkedCommit   `json:"commits"`
 	Claims         []Claim          `json:"claims"`
 	RecentComments []github.Comment `json:"recent_comments"`
 }
@@ -137,6 +157,9 @@ func Evaluate(repo string, issue github.Issue, timeline []github.TimelineEvent, 
 		r.RecentComments = comments
 	}
 
+	r.Commits = linkedCommits(timeline)
+	r.SidebarPR = sidebarLinked(timeline)
+
 	var open, merged int
 	for _, pr := range r.LinkedPRs {
 		switch pr.State {
@@ -146,9 +169,14 @@ func Evaluate(repo string, issue github.Issue, timeline []github.TimelineEvent, 
 			merged++
 		}
 	}
-	allStale := len(r.Claims) > 0
+	var assigned, assignedStale int
 	for _, c := range r.Claims {
-		allStale = allStale && c.Stale
+		if c.Via == "assigned" {
+			assigned++
+			if c.Stale {
+				assignedStale++
+			}
+		}
 	}
 
 	switch {
@@ -158,16 +186,87 @@ func Evaluate(repo string, issue github.Issue, timeline []github.TimelineEvent, 
 		r.Verdict, r.Advice = Tracking, "Umbrella issue: many PRs are expected. Claim one specific sub-task in a comment (e.g. \"I'll take package X\")."
 	case open > 0:
 		r.Verdict, r.Advice = HasOpenPR, "Someone has an open PR. Review or test it instead of competing; if it has stalled for weeks, offer to continue it with credit."
+	case r.SidebarPR:
+		r.Verdict, r.Advice = HasOpenPR, "A pull request is linked to this issue in the Development sidebar. Look at it before starting your own."
 	case merged > 0:
 		r.Verdict, r.Advice = MaybeFixed, "A linked PR was merged but the issue is still open. Check whether it is really fixed, or whether backports, docs, or a follow-up are missing."
-	case len(r.Claims) > 0 && allStale:
-		r.Verdict, r.Advice = StaleClaim, "Claimed, but the claimer has been silent for weeks. Ask them politely if they're still on it; if no answer within a week, ask a maintainer."
-	case len(r.Claims) > 0:
-		r.Verdict, r.Advice = Claimed, "Someone is on it. Leave it, or offer specific help (tests, reproduction, review)."
+	case assigned > 0 && assigned == assignedStale:
+		r.Verdict, r.Advice = Claimed, "Assigned, but the assignee has been silent for weeks. Ask them politely if they're still on it; if no answer within a week, ask a maintainer."
+	case assigned > 0:
+		r.Verdict, r.Advice = Claimed, "Assigned to someone. Leave it, or offer specific help (tests, reproduction, review)."
+	case len(r.Commits) > 0:
+		r.Verdict, r.Advice = HasCommit, "A commit references this issue: someone has started, or already landed, a fix. Read the commit before starting your own."
 	default:
 		r.Verdict, r.Advice = Free, "Looks free. Reproduce it on main first, then comment with the root cause and your proposed fix."
 	}
 	return r
+}
+
+// ClaimHint is a short note that someone said they would work on the issue
+// without being assigned, such as "claim comment 3d ago" for the latest such
+// comment, or "" when there is none. It never affects the verdict.
+func (r Report) ClaimHint(now time.Time) string {
+	last := r.LastClaimComment()
+	if last.IsZero() {
+		return ""
+	}
+	return "claim comment " + textfmt.Ago(now, last)
+}
+
+// LastClaimComment is when the latest claim comment by someone who is not
+// assigned was written, or the zero time when there is none.
+func (r Report) LastClaimComment() time.Time {
+	var last time.Time
+	for _, c := range r.Claims {
+		if c.Via == "comment" && c.Since.After(last) {
+			last = c.Since
+		}
+	}
+	return last
+}
+
+// linkedCommits collects unique commits that reference the issue, newest first.
+func linkedCommits(timeline []github.TimelineEvent) []LinkedCommit {
+	seen := map[string]bool{}
+	var out []LinkedCommit
+	for _, ev := range timeline {
+		if ev.Event != "referenced" || ev.CommitID == "" || seen[ev.CommitID] {
+			continue
+		}
+		seen[ev.CommitID] = true
+		c := LinkedCommit{SHA: ev.CommitID, URL: commitHTMLURL(ev.CommitURL), At: ev.CreatedAt}
+		if ev.Actor != nil {
+			c.Actor = ev.Actor.Login
+		}
+		out = append(out, c)
+	}
+	sort.SliceStable(out, func(i, j int) bool { return out[i].At.After(out[j].At) })
+	return out
+}
+
+// commitHTMLURL turns an API commit URL (api.github.com/repos/o/r/commits/sha)
+// into its web page; any other URL is returned unchanged.
+func commitHTMLURL(u string) string {
+	const api = "https://api.github.com/repos/"
+	if !strings.HasPrefix(u, api) {
+		return u
+	}
+	return "https://github.com/" + strings.Replace(strings.TrimPrefix(u, api), "/commits/", "/commit/", 1)
+}
+
+// sidebarLinked reports whether a pull request is still linked to the issue in
+// the Development sidebar: more "connected" than "disconnected" events.
+func sidebarLinked(timeline []github.TimelineEvent) bool {
+	n := 0
+	for _, ev := range timeline {
+		switch ev.Event {
+		case "connected":
+			n++
+		case "disconnected":
+			n--
+		}
+	}
+	return n > 0
 }
 
 // linkedPRs collects unique pull requests that cross-reference the issue.
@@ -225,6 +324,7 @@ func claims(issue github.Issue, timeline []github.TimelineEvent, comments []gith
 		add(a.Login, "assigned", at)
 	}
 	for _, c := range comments {
+		// Comment claims never change the verdict; they are kept for the hint.
 		if !c.User.IsBot() && IsClaim(c.Body) {
 			add(c.User.Login, "comment", c.CreatedAt)
 		}

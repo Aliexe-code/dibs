@@ -179,15 +179,15 @@ func TestFlakyIssuesSingularHeading(t *testing.T) {
 	}
 }
 
-func TestFlakyIssuesLimitAndFreeOnly(t *testing.T) {
+func TestFlakyIssuesLimitAndFreeOnlyNoOp(t *testing.T) {
 	fake := &fakeFlakyGitHub{
 		byLabel: []github.Issue{
 			flakyIssue(1, "TestA", 24*time.Hour), flakyIssue(2, "TestB", 48*time.Hour), flakyIssue(3, "TestC", 72*time.Hour),
 		},
-		comments: map[string][]github.Comment{"3": {cliComment("bob", "I'll take this", 24*time.Hour)}},
 	}
+	fake.byLabel[2].Assignees = []github.User{{Login: "bob", Type: "User"}}
 	fake.use(t)
-	out, _, err := runFlakyCLI(t, "--limit", "1", "--free-only", "o/r")
+	out, _, err := runFlakyCLI(t, "--limit", "1", "--free-only", "o/r") // --free-only is a no-op
 	if err != nil {
 		t.Fatal(err)
 	}

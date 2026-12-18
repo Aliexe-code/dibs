@@ -540,24 +540,37 @@ func TestSearchPromptTabInsertsExampleWhenEmpty(t *testing.T) {
 	}
 }
 
-func TestFindFreeOnlyToggleFiltersAndRestores(t *testing.T) {
-	h, _, _ := searchHarness(t, config.Config{}, Options{QueryLine: "org:etcd-io"})
+// Find lists only FREE issues, so there is no f toggle any more; a saved
+// search with --free-only still runs.
+func TestFindHasNoFreeOnlyToggle(t *testing.T) {
+	h, f, _ := searchHarness(t, config.Config{}, Options{QueryLine: "org:etcd-io --free-only"})
 	h.press("2")
-	h.contains("STALE-CLAIM", "FREE", "etcd-io/bbolt#1400", "kubernetes/kubernetes#99999")
+	h.contains("etcd-io/bbolt#1400", "kubernetes/kubernetes#99999")
 	h.press("f")
-	h.contains("[FREE only]", "FREE", "kubernetes/kubernetes#99999")
-	h.lacks("etcd-io/bbolt#1400", "STALE-CLAIM")
-	h.press("?")
-	h.contains("f all verdicts")
-	h.press("?", "f")
+	h.contains("etcd-io/bbolt#1400", "kubernetes/kubernetes#99999")
 	h.lacks("[FREE only]")
-	h.contains("etcd-io/bbolt#1400", "STALE-CLAIM")
+	h.press("?")
+	h.lacks("free only", "all verdicts")
+	if f.numFind() != 1 {
+		t.Errorf("Find calls = %d, want 1", f.numFind())
+	}
 }
 
-func TestFindFreeOnlyHiddenWhenQueryAlreadyFreeOnly(t *testing.T) {
-	h, _, _ := searchHarness(t, config.Config{}, Options{QueryLine: "org:etcd-io --free-only"})
-	h.press("2", "?")
-	h.lacks("f free only")
+// Pasting a repository as owner/repo or as its github.com URL searches it.
+func TestPastedRepoSearches(t *testing.T) {
+	for _, paste := range []string{"etcd-io/bbolt", "https://github.com/etcd-io/bbolt", "https://github.com/etcd-io/bbolt/", "github.com/etcd-io/bbolt.git"} {
+		t.Run(paste, func(t *testing.T) {
+			h, f, _ := searchHarness(t, config.Config{}, Options{})
+			h.press("2")
+			h.send(tea.PasteMsg{Content: paste})
+			h.press("enter")
+			qs := f.queries()
+			if len(qs) != 1 || len(qs[0].Scopes) != 1 || qs[0].Scopes[0] != "etcd-io/bbolt" {
+				t.Fatalf("queries = %+v, want one search of etcd-io/bbolt", qs)
+			}
+			h.contains("etcd-io/bbolt#1400")
+		})
+	}
 }
 
 func TestNoTokenBannerIsDismissible(t *testing.T) {

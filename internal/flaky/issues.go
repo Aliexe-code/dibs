@@ -43,8 +43,7 @@ type IssuesResult struct {
 
 // IssuesOptions controls Issues.
 type IssuesOptions struct {
-	Limit    int  // <=0 means DefaultIssuesLimit
-	FreeOnly bool // hide STALE-CLAIM issues
+	Limit int // <=0 means DefaultIssuesLimit
 }
 
 // testName matches a Go test name, with an optional subtest path.
@@ -87,9 +86,6 @@ func Issues(ctx context.Context, c *github.Client, repo string, opts IssuesOptio
 		limit = DefaultIssuesLimit
 	}
 	base := find.Query{Scopes: []string{repo}, Limit: limit}
-	if opts.FreeOnly {
-		base.Want = []check.Verdict{check.Free}
-	}
 	byLabel, byTitle := base, base
 	byLabel.Labels = flakyLabels
 	byTitle.Text = flakyTitleSearch

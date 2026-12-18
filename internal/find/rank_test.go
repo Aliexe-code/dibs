@@ -15,16 +15,16 @@ func rep(repo string, n int, v check.Verdict, createdDays, activeDays int) check
 
 func TestRankFreeFirstThenNewest(t *testing.T) {
 	cands := []check.Report{
-		rep("o/r", 1, check.StaleClaim, 1, 0),  // newest overall, but a stale claim
-		rep("o/r", 2, check.Free, 90, 0),       // old but very active
-		rep("o/r", 3, check.Free, 2, 30),       // fresh, quiet
-		rep("o/r", 4, check.Claimed, 0, 0),     // anything else goes last
-		rep("o/r", 5, check.StaleClaim, 40, 1), // old stale claim
-		rep("o/r", 6, check.Free, 2, 5),        // same age as 3, more recent activity
-		rep("a/b", 7, check.Free, 2, 5),        // full tie with 6: repo breaks it
+		rep("o/r", 1, check.HasCommit, 1, 0), // newest overall, but someone committed
+		rep("o/r", 2, check.Free, 90, 0),     // old but very active
+		rep("o/r", 3, check.Free, 2, 30),     // fresh, quiet
+		rep("o/r", 4, check.Claimed, 0, 0),   // anything else goes after FREE
+		rep("o/r", 5, check.Claimed, 40, 1),  // older, not free
+		rep("o/r", 6, check.Free, 2, 5),      // same age as 3, more recent activity
+		rep("a/b", 7, check.Free, 2, 5),      // full tie with 6: repo breaks it
 	}
 	Rank(cands)
-	want := []int{7, 6, 3, 2, 1, 5, 4}
+	want := []int{7, 6, 3, 2, 4, 1, 5}
 	for i, c := range cands {
 		if c.Number != want[i] {
 			var got []int

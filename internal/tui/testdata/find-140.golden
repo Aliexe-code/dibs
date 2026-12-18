@@ -1,10 +1,10 @@
  dibs · alice · org:etcd-io --label "good first issue"
   1 My PRs · 2 Find · 3 Review requests · 4 Watch
 
-  VERDICT      ISSUE                        OPENED  ACTIVE  COMMENTS  LABELS                        TITLE
-▸ STALE-CLAIM  etcd-io/bbolt#1400              21d      1d         3  good first issue, help want…  db: Open accepts a file truncated below…
-  STALE-CLAIM  etcd-io/etcd#19001              33d     13d         1  good first issue, help want…  server: lease renewal can race with rev…
-  FREE         kubernetes/kubernetes#99999    166d    146d       120  good first issue, help want…  kubelet: stop leaking a goroutine in th…
+  VERDICT  ISSUE                        OPENED  ACTIVE  COMMENTS  LABELS                        TITLE
+▸ FREE     etcd-io/bbolt#1400              21d      1d         3  good first issue, help want…  db: Open accepts a file …  claim comment 40d
+  FREE     etcd-io/etcd#19001              33d     13d         1  good first issue, help want…  server: lease renewal can race with revoke
+  FREE     kubernetes/kubernetes#99999    166d    146d       120  good first issue, help want…  kubelet: stop leaking a goroutine in the po…
 
 
 
@@ -27,4 +27,4 @@
 
 
  scanned 42 issues · kept 3 · dropped: HAS-OPEN-PR 20, CLAIMED 15, TRACKING 3 · errors 1
-s search • enter details • o open • g go to • r rules • / filter • R refresh • ? help • q quit • f free only • y copy
+s search • enter details • o open • g go to • r rules • / filter • R refresh • ? help • q quit • y copy

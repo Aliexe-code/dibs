@@ -278,7 +278,7 @@ func (m *model) promptBody() string {
 		cardLines = append(cardLines, m.th.err.Bold(true).Render(p.err))
 	}
 	if p.kind == promptSearch && m.width >= 68 {
-		cardLines = append(cardLines, m.th.muted.Render(`flags: --label "..."  --text "..."  --days N  --stale-days N  --free-only  --limit N`))
+		cardLines = append(cardLines, m.th.muted.Render(`flags: --label "..."  --text "..."  --days N  --stale-days N  --limit N`))
 	}
 	card := m.th.box.Width(boxW).Render(strings.Join(cardLines, "\n"))
 	lines := []string{"  " + strings.ReplaceAll(card, "\n", "\n  ")}

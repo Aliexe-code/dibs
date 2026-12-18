@@ -1,6 +1,8 @@
 # 3. Find ranks free, fresh issues first, in one shared rule
 
-Status: accepted
+Status: accepted, amended by [0004](0004-free-means-nobody-is-doing-the-work.md): `STALE-CLAIM`
+and the `f` toggle are gone, and Find lists only `FREE` issues, so the ranking below reduces to
+"newest opened first".
 
 ## Context
 

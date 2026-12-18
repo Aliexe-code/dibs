@@ -58,10 +58,6 @@ func (m *model) header() string {
 		plain += " · " + qLabel
 		styled += m.th.muted.Render(" · ") + m.th.repo.Render(qLabel)
 	}
-	if m.tab == tabFind && m.findFreeOnly && m.top() == nil {
-		plain += " [FREE only]"
-		styled += " " + m.th.ok.Bold(true).Render("[FREE only]")
-	}
 	if m.width > 2 && ansi.StringWidth(plain) > m.width-2 {
 		return " " + m.th.title.Render(ansi.Truncate(plain, m.width-2, "…"))
 	}
@@ -122,44 +118,17 @@ func (m *model) helpSet() helpSet {
 		if m.tab == tabWatch && m.watchLoad.loaded {
 			return m.keys.helpFor(helpWatchEmpty).with(m.searchKeys()...)
 		}
-		if m.tab == tabFind && m.findLoad.loaded && m.findFreeOnly {
-			all := m.keys.freeOnly
-			all.SetHelp("f", "all verdicts")
-			return m.keys.helpFor(helpIdle).with(append(m.searchKeys(), all)...)
-		}
 		return m.keys.helpFor(helpIdle).with(m.searchKeys()...)
 	case m.tab == tabReview:
 		return m.keys.helpFor(helpReview)
 	case m.tab == tabFind && m.canRetry():
-		return m.findHelpWithToggle(helpFindFailed).with(m.searchKeys()...)
+		return m.keys.helpFor(helpFindFailed).with(m.searchKeys()...)
 	case m.tab == tabFind:
-		return m.findHelpWithToggle(helpFind).with(m.searchKeys()...)
+		return m.keys.helpFor(helpFind).with(m.searchKeys()...)
 	case m.tab == tabWatch:
 		return m.keys.helpFor(helpWatch).with(m.searchKeys()...)
 	}
 	return m.keys.helpFor(helpMine)
-}
-
-func (m *model) findHelpWithToggle(c helpCtx) helpSet {
-	h := m.keys.helpFor(c)
-	if m.queryFreeOnly() {
-		return h.without("f")
-	}
-	if m.findFreeOnly {
-		for i := range h.short {
-			if h.short[i].Help().Key == "f" {
-				h.short[i].SetHelp("f", "all verdicts")
-			}
-		}
-		for c := range h.full {
-			for i := range h.full[c] {
-				if h.full[c][i].Help().Key == "f" {
-					h.full[c][i].SetHelp("f", "all verdicts")
-				}
-			}
-		}
-	}
-	return h
 }
 
 // searchKeys are the keys that search from the Find and Watch tabs: s when
@@ -449,9 +418,6 @@ func (m *model) loadingText() string {
 func (m *model) emptyText() string {
 	switch m.tab {
 	case tabFind:
-		if m.findFreeOnly {
-			return "No FREE issues in this result. Press f to show stale-claimed issues too."
-		}
 		if m.queryLine != "" {
 			return "No free issues found for " + m.queryLine + "."
 		}

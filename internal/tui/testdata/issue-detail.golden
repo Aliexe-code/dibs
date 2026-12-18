@@ -5,7 +5,7 @@
   db: Open accepts a file truncated below meta.Pgid, then faults on the first page access
 
   URL          https://github.com/etcd-io/bbolt/issues/1400
-  Verdict      STALE-CLAIM
+  Verdict      FREE
   Advice       Reproduce it, then comment with the root cause and your proposed fix.
   Labels       good first issue, help wanted
   Author       @maintainer
@@ -13,7 +13,7 @@
   Last active  24h ago
 
   Claims (1)
-    @alice via comment, since 2026-11-07, last active 30d ago  STALE
+    @alice via comment, since 2026-11-07, last active 30d ago  comment only
 
   Linked PRs (1)
     #1401 closed @alice, 20d ago: db: reject truncated files

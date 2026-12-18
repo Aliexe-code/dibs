@@ -29,8 +29,9 @@ first contribution.
 
 "dibs flaky <repo>" lists open flaky-test issues that are free to take,
 with the Go test names pulled out of their titles. It searches by the
-usual flaky labels and by title, and hides issues that are claimed, have
-an open PR, or are already fixed.
+usual flaky labels and by title, and lists only FREE issues: it hides
+issues that are assigned, have an open PR or a referencing commit, or are
+already fixed. A claim comment alone does not hide an issue.
 
 "dibs flaky run" runs tests many times (race detector on, shuffled order)
 and reports which tests fail only sometimes. Run "dibs flaky run -h".
@@ -74,7 +75,7 @@ func runFlakyIssues(ctx context.Context, args []string, stdout, stderr io.Writer
 	fs := flag.NewFlagSet("flaky", flag.ContinueOnError)
 	fs.SetOutput(stderr)
 	limit := fs.Int("limit", flaky.DefaultIssuesLimit, "max issues returned")
-	freeOnly := fs.Bool("free-only", false, "only show FREE issues (hide STALE-CLAIM)")
+	fs.Bool("free-only", false, "no-op, kept for old scripts: only FREE issues are listed")
 	asJSON := fs.Bool("json", false, "print JSON instead of a table")
 	fs.Usage = func() { fmt.Fprint(stderr, flakyHelp); fs.PrintDefaults() }
 
@@ -93,7 +94,7 @@ func runFlakyIssues(ctx context.Context, args []string, stdout, stderr io.Writer
 	}
 
 	now := time.Now()
-	res, err := flaky.Issues(ctx, newClient(), repo, flaky.IssuesOptions{Limit: *limit, FreeOnly: *freeOnly}, now)
+	res, err := flaky.Issues(ctx, newClient(), repo, flaky.IssuesOptions{Limit: *limit}, now)
 	if err != nil {
 		return err
 	}

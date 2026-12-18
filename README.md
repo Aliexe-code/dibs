@@ -6,7 +6,7 @@ Run `dibs` in a terminal to open the interactive TUI. Use the commands below for
 
 Labeled "good first issues" in popular projects often have three people working on them already.
 `dibs` checks what the GitHub issue list doesn't show you: open PRs that only mention an issue,
-claims buried in the comments, and whether a project actually merges outside contributions.
+commits that already reference it, and whether a project actually merges outside contributions.
 
 ```console
 $ dibs health etcd-io/bbolt prometheus/prometheus charmbracelet/bubbles
@@ -144,45 +144,55 @@ a `1ST REPLY` under 3 days is great, over 14 days is painful.
 ### `dibs check <issue>`
 
 Is this issue free to work on? `<issue>` can be a URL, `owner/repo#123`, or `owner/repo 123`.
+An issue is `FREE` when nobody is doing the work: nobody is assigned, no pull request is open or
+linked, no commit references it, and no merged fix exists.
 
-| Verdict | What to do |
-|---|---|
-| `FREE` | Reproduce it, then comment with the root cause and your proposed fix |
-| `CLAIMED` | Someone is on it: leave it, or offer specific help |
-| `STALE-CLAIM` | The claimer went silent for 3+ weeks (`--stale-days`): ask politely |
-| `HAS-OPEN-PR` | Review or test that PR instead of competing |
-| `MAYBE-FIXED` | A linked PR was merged: check for backports or follow-ups |
-| `TRACKING` | An umbrella issue: claim one specific sub-task |
-| `CLOSED` | Pick another issue |
+| Verdict | Means | What to do |
+|---|---|---|
+| `FREE` | Nobody is assigned, no open or linked PR, no referencing commit, no merged fix | Reproduce it, then comment with the root cause and your proposed fix |
+| `CLAIMED` | Assigned to someone | Leave it, or offer specific help; if the assignee has been silent for 3+ weeks (`--stale-days`), ask politely |
+| `HAS-OPEN-PR` | An open PR references the issue, or a PR is linked in the Development sidebar | Review or test that PR instead of competing |
+| `HAS-COMMIT` | A commit references the issue (`Fixes #12` or `#12` in a pushed commit) | Read the commit: someone has started, or landed, a fix |
+| `MAYBE-FIXED` | A linked PR was merged but the issue is still open | Check for backports or follow-ups |
+| `TRACKING` | An umbrella issue | Claim one specific sub-task |
+| `CLOSED` | | Pick another issue |
+
+A comment alone never makes an issue taken. "I'd like to work on this" or `/assign` without an
+assignment, a PR or a commit is talk, not work: the issue stays `FREE`, and the comment is listed
+under Claims as "comment only". `STALE-CLAIM` is gone since v0.9 (see
+[ADR 0004](docs/adr/0004-free-means-nobody-is-doing-the-work.md)).
 
 ### `dibs find [flags] <scope>...`
 
-List open, unassigned issues that are **actually free** across repos and orgs. Each `<scope>` is
-`owner/repo`, `org:owner`, or a bare `owner` (treated as `org:owner`). Issues with an open PR, a
-fresh claim, a merged fix, or that are tracking issues are hidden, using the same verdicts as
-`dibs check`. By default only `FREE` and `STALE-CLAIM` issues are shown (`--free-only` hides
-`STALE-CLAIM` too).
+List the open issues that are **actually free** across repos and orgs, newest opened first. Each
+`<scope>` is `owner/repo`, `org:owner`, a bare `owner` (treated as `org:owner`), or a pasted
+github.com URL of a repository or owner (`https://github.com/etcd-io/bbolt`). Only `FREE` issues
+are listed: anything assigned, with an open or linked PR, referenced by a commit, already fixed by
+a merged PR, or a tracking issue is hidden, using the same verdicts as `dibs check`. A claim
+comment alone does not hide an issue; it shows as a note after the URL, for example
+`(claim comment 3d ago)`, so you can see that someone spoke up.
 
 ```console
 $ dibs find etcd-io/bbolt etcd-io --label "help wanted" --label "good first issue" --days 60 --limit 15
-VERDICT      ISSUE               OPENED      ACTIVE   COMMENTS  TITLE
-FREE         etcd-io/bbolt#42    2d ago new  2d ago   0         db: Open accepts a file truncated below meta.Pgid
+VERDICT  ISSUE               OPENED      ACTIVE   COMMENTS  TITLE
+FREE     etcd-io/bbolt#42    2d ago new  2d ago   0         db: Open accepts a file truncated below meta.Pgid
   https://github.com/etcd-io/bbolt/issues/42
-FREE         etcd-io/etcd#19310  40d ago     3d ago   4         clientv3: document the retry interceptor
-  https://github.com/etcd-io/etcd/issues/19310
+FREE     etcd-io/etcd#19310  40d ago     3d ago   4         clientv3: document the retry interceptor
+  https://github.com/etcd-io/etcd/issues/19310  (claim comment 3d ago)
 scanned 23 issues · kept 5 · dropped: HAS-OPEN-PR 9, CLAIMED 6, TRACKING 3 · errors 0
 ```
 
-The list puts the issues you are most likely to get first: `FREE` (no assignee, no claim
-comment, no open PR) before `STALE-CLAIM`, and inside each verdict the most recently **opened**
-issue first (ties go to the most recent activity, then repo and number). `OPENED` is how long ago
+The list puts the issues you are most likely to get first: the most recently **opened** issue
+first (ties go to the most recent activity, then repo and number). `OPENED` is how long ago
 the issue was opened, and issues opened less than 7 days ago are marked `new`: a fresh issue is
 the one nobody has had time to claim. `ACTIVE` is the last comment or event, and `COMMENTS` the
 total comment count. The TUI's Find tab uses the same order and the same 7-day rule.
 
 Flags: `--label` (repeatable, OR-ed), `--text` (extra search terms), `--days N` (only issues
-updated in the last N days), `--limit N` (default 20), `--stale-days N` (default 21),
-`--free-only`, `--json`, `--retry-failed N` (default 1), `--max-requests N` (default 0, no cap).
+updated in the last N days), `--limit N` (default 20), `--stale-days N` (default 21; when an
+assignment counts as stale in `dibs check`), `--json`, `--retry-failed N` (default 1),
+`--max-requests N` (default 0, no cap). `--free-only` is still accepted and does nothing, so old
+scripts and saved searches keep working.
 
 When stderr is a terminal, `find` shows one updating progress line while it works, for example
 `searched 2/3 scopes · checked 37/120 issues · 85 requests`, and clears it before printing the
@@ -223,7 +233,7 @@ watching 1 scope(s) every 10m0s · state ~/.cache/dibs/watch-0123456789ab.json �
 
 Each announcement starts with the issue's last activity time, like `find`'s ACTIVE column.
 
-Flags: the shared find flags (`--label`, `--text`, `--days`, `--stale-days`, `--free-only`),
+Flags: the shared find flags (`--label`, `--text`, `--days`, `--stale-days`),
 plus `--interval` (default 10m, minimum 1m), `--once`, `--all`, `--notify` (desktop
 notification per new issue), `--state PATH` (default: a per-query file under the user cache
 directory), `--json` (one JSON object per new issue), `--retry-failed N` (default 1) and
@@ -329,9 +339,11 @@ It needs a real terminal (stdin and stdout); otherwise it prints
    commits, so a reply newer than the last review can be missed. Opening a PR with `enter`
    reads that PR's full history and updates its status in the details and in the list
    (`R` there reads it again). `dibs mine` always reads the full history.
-2. **Find**: free issues, the same search and order as `dibs find`: `FREE` before
-   `STALE-CLAIM`, newest first, with issues opened in the last 7 days marked `new`. Give it scopes and the same flags:
-   `dibs tui org:etcd-io --label "good first issue"`, or press `s` inside to type a search (see
+2. **Find**: only `FREE` issues, the same search and order as `dibs find`: newest opened first,
+   with issues opened in the last 7 days marked `new`, and a muted `claim comment 2d` note after
+   the title when someone said they would work on it (wide enough terminals). Give it scopes and
+   the same flags: `dibs tui org:etcd-io --label "good first issue"`, or press `s` inside and
+   type or paste a search, such as `etcd-io/bbolt` or `https://github.com/etcd-io/bbolt` (see
    [Searching from the TUI](#searching-from-the-tui)). It loads the first time you open it, and
    `R` searches again. `enter` shows
    the full `dibs check` report of an issue (verdict and advice, labels, claims, linked PRs,
@@ -355,12 +367,12 @@ health (`dibs health`). Both scroll, are cached for the session, and `R` fetches
  dibs · alice · org:etcd-io --label "good first issue"
   1 My PRs · 2 Find · 3 Review requests · 4 Watch
 
-  VERDICT      ISSUE                          OPENED  ACTIVE  COMMENTS  TITLE
-▸ FREE         etcd-io/bbolt#1402           new   5h      5h         0  db: document the freelist s…
-  FREE         etcd-io/raft#88              new   6d      3d         2  tracker: add a progress test
-  FREE         etcd-io/bbolt#1300                20d      9d         1  cmd: print page stats as JS…
-  FREE         kubernetes/kubernetes#99999      146d      2d        12  kubelet: stop leaking a gor…
-  STALE-CLAIM  etcd-io/etcd#19001           new   3d      1d         4  server: lease renewal can r…
+  VERDICT  ISSUE                          OPENED  ACTIVE  COMMENTS  TITLE
+▸ FREE     etcd-io/bbolt#1402           new   5h      5h         0  db: document the freelist sync …
+  FREE     etcd-io/etcd#19001           new   3d      1d         4  server: lease renewal can race …
+  FREE     etcd-io/raft#88              new   6d      3d         2  tracker: add a progress test
+  FREE     etcd-io/bbolt#1300                20d      9d         1  cmd: print page stats as JSON
+  FREE     kubernetes/kubernetes#99999      146d      2d        12  kubelet: stop leaking a gorouti…
 
  scanned 30 issues · kept 5 · dropped: CLAIMED 25 · errors 0
 s search • enter details • o open • g go to • r rules • / filter • R refresh • ? help • q quit …
@@ -377,9 +389,9 @@ fixed order, and the header follows:
 | Review requests | `PR`, `TITLE`, `AUTHOR`, `UPDATED` | `AUTHOR` |
 | Watch | `NEW` (not opened yet), `VERDICT`, `ISSUE`, `FOUND`, `TITLE` | `TITLE` |
 
-Find is ranked like `dibs find`: `FREE` first, then the newest issue. Colour adds to the text and
+Find is ranked like `dibs find`: the newest opened issue first. Colour adds to the text and
 never replaces it, and the palette has a light and a dark variant: verdicts are green (`FREE`),
-amber (`STALE-CLAIM`) or red, `new` and recent ages are teal while ages over 30 days are dimmed,
+amber (`MAYBE-FIXED`, `TRACKING`) or red, `new` and recent ages are teal while ages over 30 days are dimmed,
 repositories are blue, labels purple, and a comment count is dimmed at zero and amber from 10
 up (a long thread is worth reading before you claim the issue).
 
@@ -395,7 +407,6 @@ up (a long thread is worth reading before you claim the issue).
 | `y` | copy the selected link (OSC 52, works over SSH in most terminals) |
 | `s` | type a new search (Find, Watch); `enter` runs it, `tab` fills an example, `esc` cancels |
 | `S` | save the current search under a name (Find) |
-| `f` | toggle showing only `FREE` issues (Find) |
 | `a` | toggle between newly free and all current free issues (Watch) |
 | `g` | jump to an issue by URL or `owner/repo#123`, or a repo by URL or `owner/repo` |
 | `↑` `↓` in the search prompt | pick a saved or recent search; `ctrl+d` makes it the default, `ctrl+x` deletes it |
@@ -408,7 +419,7 @@ Flags: `--user LOGIN` (default: the authenticated user), `--limit N` (issues lis
 default 20), `--search NAME` (run a saved search), `--watch-interval D` (Watch poll interval,
 default 10m, minimum 1m), `--max-requests N` (cap GitHub requests per Find or Watch poll),
 `--notify` (desktop notification for newly free Watch issues), and every `dibs find` flag:
-`--label`, `--text`, `--days`, `--stale-days`, `--free-only`. The terminal must be at least 60x15. Colours follow your terminal's light or
+`--label`, `--text`, `--days`, `--stale-days` (`--free-only` is accepted and does nothing). The terminal must be at least 60x15. Colours follow your terminal's light or
 dark background and turn off with `NO_COLOR` or `TERM=dumb`. The design decision is recorded in
 [docs/adr/0001-tui-on-bubble-tea.md](docs/adr/0001-tui-on-bubble-tea.md).
 
@@ -493,15 +504,15 @@ A flaky test is a real bug that nobody has claimed, which makes it one of the be
 contributions in projects like etcd or Kubernetes. This lists the open flaky-test issues in a
 repo that are **free to take**, with the Go test names pulled out of their titles. It searches by
 the usual flaky labels (`flaky`, `kind/flake`, ...) and by title, merges the two, and uses the same
-verdicts as `dibs find`. `STALE-CLAIM` issues are shown unless `--free-only` is given.
+verdicts as `dibs find`: only `FREE` issues are listed.
 
 ```console
 $ dibs flaky etcd-io/etcd
 etcd-io/etcd · 2 open flaky-test issues free to take
 
-ISSUE   VERDICT      AGE      TESTS                           TITLE
-#19870  FREE         12d ago  TestMemberPromote               Flaky TestMemberPromote in integration
-#19521  STALE-CLAIM  3mo ago  TestV3WatchRestoreSnapshotUns…  Flaky TestV3WatchRestoreSnapshotUnsync
+ISSUE   VERDICT  AGE      TESTS                           TITLE
+#19870  FREE     12d ago  TestMemberPromote               Flaky TestMemberPromote in integration
+#19521  FREE     3mo ago  TestV3WatchRestoreSnapshotUns…  Flaky TestV3WatchRestoreSnapshotUnsync
 
 scanned 31 issues · kept 2 · dropped: CLAIMED 20, HAS-OPEN-PR 7 · errors 0
 
@@ -510,7 +521,7 @@ reproduce locally: dibs flaky run -run 'TestMemberPromote|TestV3WatchRestoreSnap
 
 An issue found by both searches is counted twice in `scanned`.
 
-Flags: `--limit N` (default 20), `--free-only`, `--json`.
+Flags: `--limit N` (default 20), `--json`. `--free-only` is accepted and does nothing.
 
 ### `dibs flaky run [flags] <packages...> [-- extra go test flags]`
 
@@ -653,6 +664,7 @@ Use `--json` for scripts and CI.
 - **v0.7**: `dibs upgrade` (done — self-update with checksum checks, replaces the install scripts), opt-in `preflight` (done — local checks before a PR), faster loading (done — My PRs rows appear at once and fill in, fewer requests, connection and response reuse)
 - **v0.7.1, v0.7.2**: nothing waits forever (done — stale watch locks are taken over, a clear `dibs upgrade` message while release binaries upload, CI time limits), full PR history when you open a My PRs row (done), progress during an `F` retry (done)
 - **v0.8**: Find puts free, fresh issues first (done — column headers on every TUI list, `FREE` then newest opened in both `dibs find` and the TUI, an `OPENED` column with a `new` marker under 7 days, a calm light and dark palette)
+- **v0.9**: `FREE` means nobody is doing the work (done — an assignee, an open or linked PR, a referencing commit or a merged fix hides an issue; a claim comment alone no longer does and shows as a note; `STALE-CLAIM` and the `f` toggle are gone, `--free-only` is a no-op; paste `owner/repo` or a github.com URL as a scope)
 - **Later**: CV export, project recommendations
 
 ## Contributing

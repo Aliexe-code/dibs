@@ -160,15 +160,15 @@ func TestRunFindTableOutput(t *testing.T) {
 	fake := &fakeFindGitHub{
 		items: []github.Issue{
 			cliIssue("o/r", 1, "Panic in Open", 72*time.Hour),
-			cliIssue("o/r", 2, "Freshly claimed bug", 72*time.Hour),
-			cliIssue("o/r", 3, "Stale claimed bug", 50*24*time.Hour),
+			cliIssue("o/r", 2, "Assigned bug", 72*time.Hour),
+			cliIssue("o/r", 3, "Claimed in a comment", 50*24*time.Hour),
 		},
 		comments: map[string][]github.Comment{
-			"o/r#2": {cliComment("bob", "I'll take this", 48*time.Hour)},
 			"o/r#3": {cliComment("carol", "I'll take this", 40*24*time.Hour)},
 		},
 	}
 	fake.items[0].Comments = 28 // total count from search, not the 3 recent comments
+	fake.items[1].Assignees = []github.User{{Login: "bob", Type: "User"}}
 	fake.use(t)
 	var out, errOut bytes.Buffer
 	if err := run(context.Background(), []string{"find", "o/r"}, &out, &errOut); err != nil {
@@ -181,9 +181,9 @@ func TestRunFindTableOutput(t *testing.T) {
 	for _, want := range []string{
 		"VERDICT", "ISSUE", "OPENED", "ACTIVE", "COMMENTS", "TITLE",
 		"FREE", "o/r#1", "Panic in Open", "3d ago",
-		"  https://github.com/o/r/issues/1",
-		"STALE-CLAIM", "o/r#3", "Stale claimed bug",
-		"  https://github.com/o/r/issues/3",
+		"  https://github.com/o/r/issues/1\n",
+		"o/r#3", "Claimed in a comment",
+		"  https://github.com/o/r/issues/3  (claim comment 40d ago)\n",
 		"scanned 3 issues · kept 2 · dropped: CLAIMED 1 · errors 0",
 	} {
 		if !strings.Contains(s, want) {
@@ -196,14 +196,14 @@ func TestRunFindTableOutput(t *testing.T) {
 	if line := lineContaining(s, "o/r#1"); !strings.Contains(line, "3d ago new") {
 		t.Errorf("o/r#1 was opened 3 days ago and should be marked new, got line %q", line)
 	}
-	if line := lineContaining(s, "o/r#3"); strings.Contains(line, " new ") {
-		t.Errorf("o/r#3 was opened 50 days ago and should not be marked new, got line %q", line)
+	if line := lineContaining(s, "o/r#3"); strings.Contains(line, " new ") || !strings.HasPrefix(line, "FREE") {
+		t.Errorf("o/r#3 was opened 50 days ago: FREE, not new; got line %q", line)
 	}
-	if strings.Contains(s, "Freshly claimed bug") {
-		t.Errorf("output should hide the freshly claimed issue:\n%s", s)
+	if strings.Contains(s, "Assigned bug") {
+		t.Errorf("output should hide the assigned issue:\n%s", s)
 	}
-	if strings.Index(s, "FREE") > strings.Index(s, "STALE-CLAIM") {
-		t.Errorf("FREE should come before STALE-CLAIM:\n%s", s)
+	if strings.Index(s, "o/r#1") > strings.Index(s, "o/r#3") {
+		t.Errorf("newest opened should come first:\n%s", s)
 	}
 }
 
@@ -236,28 +236,42 @@ func TestRunFindJSONOutput(t *testing.T) {
 	}
 }
 
-func TestRunFindFreeOnlyFlag(t *testing.T) {
+// --free-only is a no-op kept for old scripts: the output is the same with or without it.
+func TestRunFindFreeOnlyFlagIsANoOp(t *testing.T) {
 	fake := &fakeFindGitHub{
 		items: []github.Issue{
 			cliIssue("o/r", 1, "Free bug", 72*time.Hour),
-			cliIssue("o/r", 2, "Stale claimed bug", 50*24*time.Hour),
+			cliIssue("o/r", 2, "Claimed in a comment", 50*24*time.Hour),
 		},
 		comments: map[string][]github.Comment{
 			"o/r#2": {cliComment("carol", "I'll take this", 40*24*time.Hour)},
 		},
 	}
 	fake.use(t)
-	var out, errOut bytes.Buffer
-	if err := run(context.Background(), []string{"find", "--free-only", "o/r"}, &out, &errOut); err != nil {
+	var with, without, errOut bytes.Buffer
+	if err := run(context.Background(), []string{"find", "--free-only", "o/r"}, &with, &errOut); err != nil {
 		t.Fatalf("run(find --free-only o/r): %v (stderr: %s)", err, errOut.String())
 	}
-	s := out.String()
-	if !strings.Contains(s, "Free bug") || strings.Contains(s, "Stale claimed bug") {
-		t.Errorf("--free-only output wrong:\n%s", s)
+	if err := run(context.Background(), []string{"find", "o/r"}, &without, &errOut); err != nil {
+		t.Fatalf("run(find o/r): %v", err)
 	}
-	wantFooter := "scanned 2 issues · kept 1 · dropped: STALE-CLAIM 1 · errors 0"
-	if !strings.Contains(s, wantFooter) {
-		t.Errorf("output missing footer %q:\n%s", wantFooter, s)
+	if with.String() != without.String() || !strings.Contains(with.String(), "scanned 2 issues · kept 2 · dropped: none · errors 0") {
+		t.Errorf("--free-only changed the output:\n%s\nvs\n%s", with.String(), without.String())
+	}
+}
+
+func TestRunFindAcceptsRepoURL(t *testing.T) {
+	fake := &fakeFindGitHub{items: []github.Issue{cliIssue("o/r", 1, "Free bug", 72*time.Hour)}}
+	fake.use(t)
+	var out, errOut bytes.Buffer
+	if err := run(context.Background(), []string{"find", "https://github.com/o/r/"}, &out, &errOut); err != nil {
+		t.Fatalf("run(find URL): %v (stderr: %s)", err, errOut.String())
+	}
+	fake.mu.Lock()
+	got := append([]string(nil), fake.queries...)
+	fake.mu.Unlock()
+	if len(got) != 1 || !strings.HasPrefix(got[0], "repo:o/r ") || !strings.Contains(out.String(), "o/r#1") {
+		t.Errorf("queries = %v, out:\n%s", got, out.String())
 	}
 }
 

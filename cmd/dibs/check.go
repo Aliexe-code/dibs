@@ -20,16 +20,20 @@ import (
 
 const checkHelp = `Usage: dibs check [flags] <issue>
 
-Is this issue free to work on? Looks at assignees, linked pull requests,
-and comments where someone claimed it, then gives a verdict:
+Is this issue free to work on? Looks at assignees, linked pull requests and
+commits that reference the issue, then gives a verdict:
 
-  FREE          nobody is on it: reproduce, then comment with your analysis
-  CLAIMED       someone said they're on it recently: leave it or offer help
-  STALE-CLAIM   claimed, but the claimer went silent: ask politely
-  HAS-OPEN-PR   a PR is open: review or test it instead of competing
+  FREE          nobody is doing the work: reproduce, then comment with your analysis
+  CLAIMED       assigned to someone: leave it or offer help (ask politely if
+                the assignee has been silent for --stale-days)
+  HAS-OPEN-PR   a PR is open or linked: review or test it instead of competing
+  HAS-COMMIT    a commit references the issue: someone has started a fix
   MAYBE-FIXED   a linked PR was merged: check if anything is left
   TRACKING      umbrella issue: claim one specific sub-task
   CLOSED        pick another issue
+
+A comment alone, even "I'll take this", does not make an issue taken: it is
+listed under Claims but the issue stays FREE.
 
 <issue> can be a URL, owner/repo#123, or "owner/repo 123".
 
@@ -40,7 +44,7 @@ func runCheck(ctx context.Context, args []string, stdout, stderr io.Writer) erro
 	fs := flag.NewFlagSet("check", flag.ContinueOnError)
 	fs.SetOutput(stderr)
 	asJSON := fs.Bool("json", false, "print JSON")
-	staleDays := fs.Int("stale-days", 21, "days of silence after which a claim counts as stale")
+	staleDays := fs.Int("stale-days", 21, "days of silence after which an assignment counts as stale")
 	fs.Usage = func() { fmt.Fprint(stderr, checkHelp); fs.PrintDefaults() }
 
 	pos, err := parseFlags(fs, args)
@@ -90,6 +94,15 @@ func printCheck(w io.Writer, r check.Report, now time.Time, color bool) {
 	}
 	tw.Flush()
 
+	if len(r.Commits) > 0 {
+		fmt.Fprintf(w, "\nCommits (%d)\n", len(r.Commits))
+		tw := tabwriter.NewWriter(w, 0, 0, 2, ' ', 0)
+		for _, c := range r.Commits {
+			fmt.Fprintf(tw, "  %s\t%s\t%s\t%s\n", shortSHA(c.SHA), c.Actor, textfmt.Ago(now, c.At), c.URL)
+		}
+		tw.Flush()
+	}
+
 	fmt.Fprintf(w, "\nClaims (%d)\n", len(r.Claims))
 	if len(r.Claims) == 0 {
 		fmt.Fprintln(w, "  none")
@@ -97,7 +110,10 @@ func printCheck(w io.Writer, r check.Report, now time.Time, color bool) {
 	tw = tabwriter.NewWriter(w, 0, 0, 2, ' ', 0)
 	for _, c := range r.Claims {
 		stale := ""
-		if c.Stale {
+		switch {
+		case c.Via == "comment":
+			stale = "comment only"
+		case c.Stale:
 			stale = "STALE"
 		}
 		fmt.Fprintf(tw, "  %s\tvia %s\tsince %s\tlast active %s\t%s\n",
@@ -120,10 +136,18 @@ func verdictColor(v check.Verdict) string {
 	switch v {
 	case check.Free:
 		return "32" // green
-	case check.StaleClaim, check.MaybeFixed, check.Tracking:
+	case check.MaybeFixed, check.Tracking:
 		return "33" // yellow
 	}
 	return "31" // red
+}
+
+// shortSHA is the first 7 characters of a commit SHA.
+func shortSHA(sha string) string {
+	if len(sha) > 7 {
+		return sha[:7]
+	}
+	return sha
 }
 
 func paint(s, code string, on bool) string {

@@ -154,6 +154,9 @@ type TimelineEvent struct {
 	Event     string    `json:"event"`
 	CreatedAt time.Time `json:"created_at"`
 	Assignee  *User     `json:"assignee"` // set on "assigned" events
+	Actor     *User     `json:"actor"`
+	CommitID  string    `json:"commit_id"`  // set on "referenced" events made by a commit
+	CommitURL string    `json:"commit_url"` // API URL of that commit
 	Source    *struct {
 		Issue *Issue `json:"issue"`
 	} `json:"source"`

@@ -9,7 +9,6 @@ import (
 	"testing"
 	"time"
 
-	"github.com/Aliexe-code/dibs/internal/check"
 	"github.com/Aliexe-code/dibs/internal/find"
 )
 
@@ -54,16 +53,26 @@ func TestSplitArgs(t *testing.T) {
 }
 
 func TestParseQueryLine(t *testing.T) {
-	q, err := parseQueryLine(`org:etcd-io --label "good first issue" prometheus/prometheus --label 'help wanted' --days 14 --text lease --stale-days 30 --free-only --limit 5`, 20)
+	q, err := parseQueryLine(`org:etcd-io --label "good first issue" prometheus/prometheus --label 'help wanted' --days 14 --text lease --stale-days 30 --free-only --limit 5`, 20) // --free-only is a no-op
 	if err != nil {
 		t.Fatal(err)
 	}
 	want := find.Query{
 		Scopes: []string{"org:etcd-io", "prometheus/prometheus"}, Labels: []string{"good first issue", "help wanted"},
-		Text: "lease", Days: 14, Limit: 5, StaleAfter: 30 * 24 * time.Hour, Want: []check.Verdict{check.Free},
+		Text: "lease", Days: 14, Limit: 5, StaleAfter: 30 * 24 * time.Hour,
 	}
 	if !reflect.DeepEqual(q, want) {
 		t.Errorf("query = %+v, want %+v", q, want)
+	}
+}
+
+func TestParseQueryLineNormalizesPastedURLs(t *testing.T) {
+	q, err := parseQueryLine("https://github.com/etcd-io/bbolt github.com/etcd-io/raft.git https://github.com/kubernetes", 20)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if want := []string{"etcd-io/bbolt", "etcd-io/raft", "kubernetes"}; !reflect.DeepEqual(q.Scopes, want) {
+		t.Errorf("scopes = %q, want %q", q.Scopes, want)
 	}
 }
 
@@ -117,7 +126,7 @@ func TestFormatQueryLineRoundTrips(t *testing.T) {
 	day := 24 * time.Hour
 	for _, q := range []find.Query{
 		{Scopes: []string{"a/b"}, Limit: 20, StaleAfter: 21 * day},
-		{Scopes: []string{"org:x", "y/z"}, Labels: []string{"good first issue", "bug"}, Text: `say "hi" \ there`, Days: 3, Limit: 9, StaleAfter: 5 * day, Want: []check.Verdict{check.Free}},
+		{Scopes: []string{"org:x", "y/z"}, Labels: []string{"good first issue", "bug"}, Text: `say "hi" \ there`, Days: 3, Limit: 9, StaleAfter: 5 * day},
 		{Scopes: []string{"a/b"}, Labels: []string{"it's"}, Text: "x", Limit: 1, StaleAfter: 21 * day},
 		{Scopes: []string{"a/b"}, Labels: []string{""}, Limit: 1, StaleAfter: 21 * day},
 	} {

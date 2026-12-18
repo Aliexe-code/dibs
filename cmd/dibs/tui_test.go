@@ -97,10 +97,10 @@ func TestTUIScopesAndFindFlags(t *testing.T) {
 	if err != nil {
 		t.Fatalf("QueryLine %q does not parse: %v", opts.QueryLine, err)
 	}
-	if want := []string{"org:etcd-io", "prometheus/prometheus"}; !reflect.DeepEqual(q.Scopes, want) || q.Days != 14 || q.Text != "lease" || len(q.Labels) != 2 || len(q.Want) != 1 {
+	if want := []string{"org:etcd-io", "prometheus/prometheus"}; !reflect.DeepEqual(q.Scopes, want) || q.Days != 14 || q.Text != "lease" || len(q.Labels) != 2 || q.Want != nil {
 		t.Errorf("QueryLine %q parsed to %+v", opts.QueryLine, q)
 	}
-	want := `org:etcd-io prometheus/prometheus --label "good first issue" --label "help wanted" --text lease --days 14 --free-only`
+	want := `org:etcd-io prometheus/prometheus --label "good first issue" --label "help wanted" --text lease --days 14` // --free-only is a no-op and is dropped
 	if opts.QueryLine != want {
 		t.Errorf("QueryLine = %q, want %q", opts.QueryLine, want)
 	}
@@ -307,7 +307,8 @@ func TestMainUsageListsTUI(t *testing.T) {
 }
 
 // TestTUICheckUsesTheStaleDaysFlagUnlessTheSearchSaysOtherwise checks an issue
-// claimed 10 days ago: stale after 5 days, still claimed after 21.
+// assigned 10 days ago: the assignment is stale after 5 days, not after 21. It
+// is CLAIMED either way.
 func TestTUICheckUsesTheStaleDaysFlagUnlessTheSearchSaysOtherwise(t *testing.T) {
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
@@ -316,6 +317,7 @@ func TestTUICheckUsesTheStaleDaysFlagUnlessTheSearchSaysOtherwise(t *testing.T) 
 			_ = json.NewEncoder(w).Encode(github.Issue{
 				Number: 5, Title: "an issue", State: "open", HTMLURL: "https://github.com/o/r/issues/5",
 				User: github.User{Login: "reporter", Type: "User"}, CreatedAt: time.Now().Add(-30 * 24 * time.Hour), UpdatedAt: time.Now().Add(-10 * 24 * time.Hour),
+				Assignees: []github.User{{Login: "bob", Type: "User"}},
 			})
 		case p == "/repos/o/r/issues/5/comments":
 			_ = json.NewEncoder(w).Encode([]github.Comment{{User: github.User{Login: "bob", Type: "User"}, Body: "I'll take this", CreatedAt: time.Now().Add(-10 * 24 * time.Hour)}})
@@ -335,15 +337,15 @@ func TestTUICheckUsesTheStaleDaysFlagUnlessTheSearchSaysOtherwise(t *testing.T) 
 	day := 24 * time.Hour
 	for _, tc := range []struct {
 		flag, arg time.Duration
-		want      check.Verdict
+		stale     bool
 	}{
-		{5 * day, 0, check.StaleClaim},        // the flag applies when the search has no opinion
-		{21 * day, 0, check.Claimed},          // and a long one keeps the claim alive
-		{21 * day, 5 * day, check.StaleClaim}, // the current search wins over the flag
+		{5 * day, 0, true},        // the flag applies when the search has no opinion
+		{21 * day, 0, false},      // and a long one keeps the assignment fresh
+		{21 * day, 5 * day, true}, // the current search wins over the flag
 	} {
 		rep, err := tuiSources("alice", 20, tc.flag, 0, nil, false).Check(context.Background(), ref, tc.arg)
-		if err != nil || rep.Verdict != tc.want {
-			t.Errorf("flag %v, arg %v: verdict = %v, %v; want %v", tc.flag, tc.arg, rep.Verdict, err, tc.want)
+		if err != nil || rep.Verdict != check.Claimed || len(rep.Claims) != 1 || rep.Claims[0].Stale != tc.stale {
+			t.Errorf("flag %v, arg %v: verdict = %v, claims %+v, %v; want CLAIMED, stale %v", tc.flag, tc.arg, rep.Verdict, rep.Claims, err, tc.stale)
 		}
 	}
 }
