@@ -293,7 +293,9 @@ func TestCheckRunNamesAndStatusContextsErrors(t *testing.T) {
 }
 
 func TestMe(t *testing.T) {
+	var requests int
 	c, _ := testClient(t, func(w http.ResponseWriter, r *http.Request) {
+		requests++
 		if r.URL.Path != "/user" {
 			t.Errorf("path = %q", r.URL.Path)
 		}
@@ -302,6 +304,12 @@ func TestMe(t *testing.T) {
 	u, err := c.Me(context.Background())
 	if err != nil || u.Login != "alice" {
 		t.Fatalf("Me = %+v, %v", u, err)
+	}
+	if u, err = c.Me(context.Background()); err != nil || u.Login != "alice" {
+		t.Fatalf("cached Me = %+v, %v", u, err)
+	}
+	if requests != 1 {
+		t.Fatalf("/user requests = %d, want 1", requests)
 	}
 }
 

@@ -55,6 +55,9 @@ type Client struct {
 	idMu     sync.Mutex
 	identity string    // "" until resolved
 	idFailed time.Time // last failed lookup; the cache is bypassed until a retry succeeds
+	meMu     sync.Mutex
+	me       User
+	meOK     bool
 }
 
 // CachedResponse is a stored GET response.

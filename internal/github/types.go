@@ -448,8 +448,17 @@ func (c *Client) CommitPulls(ctx context.Context, fullName, sha string) ([]PullR
 
 // Me returns the authenticated user.
 func (c *Client) Me(ctx context.Context) (User, error) {
+	c.meMu.Lock()
+	defer c.meMu.Unlock()
+	if c.meOK {
+		return c.me, nil
+	}
 	var u User
 	err := c.Get(ctx, "user", nil, &u)
+	if err == nil {
+		c.me = u
+		c.meOK = true
+	}
 	return u, err
 }
 
