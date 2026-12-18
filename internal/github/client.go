@@ -198,7 +198,10 @@ func GetAll[T any](ctx context.Context, c *Client, path string, query url.Values
 	if query.Get("per_page") == "" {
 		query.Set("per_page", "100")
 	}
-	var all []T
+	// GitHub requests up to 100 items per page by default. Reserving that
+	// capacity avoids the first-page slice growth/copy on the common path
+	// without retaining capacity for unusually large result sets.
+	all := make([]T, 0, 100)
 	next := c.url(path, query)
 	for page := 0; next != "" && (maxPages <= 0 || page < maxPages); page++ {
 		var batch []T
