@@ -79,7 +79,8 @@ Or download an archive for Linux, macOS or Windows (amd64 or arm64) from the
 
 1. Sign in with `gh auth login`, or set a token (see [Authentication](#authentication)).
 2. Run `dibs doctor` to check the token, rate limits and terminal.
-3. Run `dibs tui org:<owner> --label "good first issue"` to browse issues.
+3. Run `dibs tui org:<owner> --label "good first issue"` to browse issues. Inside, press `s` on the
+   Find tab to search somewhere else.
 
 ### Upgrade
 
@@ -314,8 +315,9 @@ It needs a real terminal (stdin and stdout); otherwise it prints
 1. **My PRs**: your open PRs, grouped like `dibs mine` (on you, then waiting on others, then
    could not inspect), with the reason first and the title last. `enter` opens the details.
 2. **Find**: free issues, the same search as `dibs find`. Give it scopes and the same flags:
-   `dibs tui org:etcd-io --label "good first issue"`. Without a scope the tab only explains
-   how to start. It loads the first time you open it, and `R` searches again. `enter` shows
+   `dibs tui org:etcd-io --label "good first issue"`, or press `s` inside to type a search (see
+   [Searching from the TUI](#searching-from-the-tui)). It loads the first time you open it, and
+   `R` searches again. `enter` shows
    the full `dibs check` report of an issue (verdict and advice, labels, claims, linked PRs,
    the last comments); `c` re-checks it. While it loads, the tab shows "Checking 37/120…". If
    some issues could not be fetched, the footer says "N failed, press F to retry them"; `F`
@@ -326,7 +328,7 @@ From any row or detail view, `r` shows the repo's contribution rules (`dibs rule
 health (`dibs health`). Both scroll, are cached for the session, and `R` fetches them again.
 
 ```text
- dibs · alice
+ dibs · alice · org:etcd-io --label "good first issue"
  1 My PRs · 2 Find · 3 Review requests
 
 ▸ STALE-CLAIM  etcd-io/bbolt#1400             1d    3 comments  db: Open accepts a file truncated b…
@@ -334,7 +336,7 @@ health (`dibs health`). Both scroll, are cached for the session, and `R` fetches
   FREE         kubernetes/kubernetes#99999  146d  120 comments  kubelet: stop leaking a goroutine i…
 
  scanned 42 issues · kept 3 · dropped: HAS-OPEN-PR 20, CLAIMED 15, TRACKING 3 · errors 1
-enter details • o open • y copy • r rules • h health • / filter • R refresh • ? help • q quit
+s search • enter details • o open • / filter • R refresh • ? help • q quit • y copy • r rules …
 ```
 
 | Key | Action |
@@ -347,16 +349,71 @@ enter details • o open • y copy • r rules • h health • / filter • R 
 | `r` / `h` | the repo's rules / health |
 | `o` | open the selected link in the browser |
 | `y` | copy the selected link (OSC 52, works over SSH in most terminals) |
+| `s` | type a new search (Find); `enter` runs it, `esc` cancels |
+| `S` | save the current search under a name (Find) |
+| `↑` `↓` in the search prompt | pick a saved or recent search; `ctrl+d` makes it the default, `ctrl+x` deletes it |
 | `R` | refresh what is on screen |
 | `F` | retry the Find issues that failed to load (Find, when some failed) |
 | `?` | toggle full help (it lists only the keys that work on the current screen) |
 | `esc`, `q` | go back one view (or close the filter); `q` on the top level and `ctrl+c` quit |
 
 Flags: `--user LOGIN` (default: the authenticated user), `--limit N` (issues listed in Find,
-default 20), and every `dibs find` flag: `--label`, `--text`, `--days`, `--stale-days`,
-`--free-only`. The terminal must be at least 60x15. Colours follow your terminal's light or
+default 20), `--search NAME` (run a saved search), and every `dibs find` flag: `--label`,
+`--text`, `--days`, `--stale-days`, `--free-only`. The terminal must be at least 60x15. Colours follow your terminal's light or
 dark background and turn off with `NO_COLOR` or `TERM=dumb`. The design decision is recorded in
 [docs/adr/0001-tui-on-bubble-tea.md](docs/adr/0001-tui-on-bubble-tea.md).
+
+#### Searching from the TUI
+
+`s` on the Find tab opens a one-line prompt. Type exactly what you would type after
+`dibs find`, for example `org:etcd-io --label "good first issue" --days 30`. The line is parsed by
+the same code as the command line, quoting included, and `--limit` works too. `enter` runs it
+and `esc` cancels. If the line is wrong, the reason is shown under the prompt (for example
+`flag provided but not defined: -nope`) and the text stays so you can fix it.
+
+Under the prompt, saved searches are listed first, then the last 10 recent ones, which dibs
+remembers on its own. `↑` and `↓` copy an entry into the prompt. `ctrl+d` makes a picked saved
+search the default (or clears it again) and `ctrl+x` deletes the picked entry. `S` saves the
+current search under a name; if it is already saved, the name is filled in. The Find tab's header
+shows the current search, or its name when it is saved. `R` runs the current search again
+without adding a recent entry.
+
+When you start `dibs tui`, the Find search is the first of these that exists:
+
+1. the scopes and flags on the command line,
+2. `--search NAME`, which runs a saved search (an unknown name lists the saved ones),
+3. your default saved search,
+4. your most recent search,
+5. otherwise the Find tab opens the search prompt with an example.
+
+`--search` cannot be combined with scopes.
+
+Saved and recent searches are kept in `dibs/config.json` under your user config directory:
+
+| OS | File |
+|---|---|
+| Linux | `~/.config/dibs/config.json` (or under `$XDG_CONFIG_HOME`) |
+| macOS | `~/Library/Application Support/dibs/config.json` |
+| Windows | `%AppData%\dibs\config.json` |
+
+```json
+{
+  "version": 1,
+  "default": "gfi",
+  "searches": [
+    { "name": "gfi", "query": "org:etcd-io --label \"good first issue\"" },
+    { "name": "prom", "query": "prometheus/prometheus --days 14" }
+  ],
+  "recent": [
+    "org:kubernetes --label \"help wanted\""
+  ]
+}
+```
+
+It is plain JSON and safe to edit by hand while dibs is not running. dibs writes it atomically, so a
+crash cannot leave half a file. A file dibs cannot read (a typo in the JSON, or a newer
+`version`) is never overwritten: the TUI shows the error, searches still work for the session,
+and nothing is saved until you fix the file.
 
 ### `dibs flaky [flags] <owner/repo | repo URL>`
 
@@ -488,7 +545,7 @@ entry is treated as missing. `dibs doctor` reports the cache, and `dibs cache cl
 - **v0.3**: `rules` (done — DCO/CLA/Prow detection), `mine` (done — your open PRs and who's waiting on whom), `flaky` (done — flaky-test issues to take, and local reproduction)
 - **v0.4**: `tui` (done — your PRs, free issues, review requests, and rules/health drill-down)
 - **v0.5**: `doctor` (done — token, rate limits, cache and terminal checks), response cache (done — `--refresh`, `--no-cache`, `dibs cache`), scan progress (done — progress line, named failures with retry, `--max-requests`)
-- **v0.6**: saved queries and a JSON config, opt-in `preflight`, watch in the TUI
+- **v0.6**: saved queries and a JSON config (done: search from the TUI, saved and recent searches), opt-in `preflight`, watch in the TUI
 - **Later**: CV export, project recommendations
 
 ## Contributing

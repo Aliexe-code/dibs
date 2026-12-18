@@ -32,10 +32,10 @@ func (h *harness) deliver(msg tea.Msg) {
 
 func TestFindLoadingShowsProgress(t *testing.T) {
 	h := loadingFind(t)
-	h.contains("Searching org:etcd-io · good first issue…")
+	h.contains(`Searching org:etcd-io --label "good first issue"…`)
 
 	h.deliver(findProgressMsg{seq: 1, p: find.Progress{Scopes: 1, ScopesDone: 1}}) // nothing found yet
-	h.contains("Searching org:etcd-io · good first issue…")
+	h.contains(`Searching org:etcd-io --label "good first issue"…`)
 
 	h.deliver(findProgressMsg{seq: 1, p: find.Progress{Scopes: 1, ScopesDone: 1, Total: 120, Checked: 37}})
 	h.contains("Checking 37/120…")

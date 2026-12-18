@@ -18,7 +18,7 @@ import (
 	"github.com/Aliexe-code/dibs/internal/rules"
 )
 
-var findOpts = Options{User: "alice", FindQuery: "org:etcd-io · good first issue"}
+var findOpts = Options{User: "alice", QueryLine: `org:etcd-io --label "good first issue"`}
 
 func TestFindLoadsLazilyOnFirstShow(t *testing.T) {
 	f := &fakes{}
@@ -78,7 +78,7 @@ func TestFindLoadingErrorRetryAndEmpty(t *testing.T) {
 		t.Errorf("Find retried without R: %d calls", f.numFind())
 	}
 	h.press("R")
-	h.contains("No free issues found for org:etcd-io · good first issue.", "scanned 7 issues")
+	h.contains(`No free issues found for org:etcd-io --label "good first issue".`, "scanned 7 issues")
 	h.press("R")
 	h.contains("etcd-io/bbolt#1400")
 }
@@ -88,7 +88,7 @@ func TestFindLoadingStateShowsQuery(t *testing.T) {
 	m.Update(tea.WindowSizeMsg{Width: 100, Height: 30})
 	m.Update(keyMsg("2")) // the load command is not run: it stays loading
 	h := &harness{t: t, m: m}
-	h.contains("Searching org:etcd-io · good first issue…")
+	h.contains(`Searching org:etcd-io --label "good first issue"…`)
 }
 
 func TestFindRefreshReloads(t *testing.T) {
