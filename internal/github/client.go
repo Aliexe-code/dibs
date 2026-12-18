@@ -55,16 +55,26 @@ func New(token string) *Client {
 // TokenFromEnv finds a token: $GITHUB_TOKEN, then $GH_TOKEN, then `gh auth token`.
 // It returns "" if none is available; unauthenticated calls still work, with low limits.
 func TokenFromEnv() string {
+	tok, _ := TokenSource()
+	return tok
+}
+
+// TokenSource reports the token and where it was found.
+func TokenSource() (token, source string) {
 	for _, k := range []string{"GITHUB_TOKEN", "GH_TOKEN"} {
 		if v := strings.TrimSpace(os.Getenv(k)); v != "" {
-			return v
+			return v, "$" + k
 		}
 	}
 	out, err := exec.Command("gh", "auth", "token").Output()
 	if err != nil {
-		return ""
+		return "", ""
 	}
-	return strings.TrimSpace(string(out))
+	tok := strings.TrimSpace(string(out))
+	if tok == "" {
+		return "", ""
+	}
+	return tok, "gh auth token"
 }
 
 // APIError is a non-2xx response.
@@ -79,6 +89,11 @@ func (e *APIError) Error() string { return fmt.Sprintf("github: HTTP %d: %s", e.
 func (c *Client) Get(ctx context.Context, path string, query url.Values, out any) error {
 	_, err := c.get(ctx, c.url(path, query), out)
 	return err
+}
+
+// GetHeader fetches path, decodes JSON into out and returns response headers.
+func (c *Client) GetHeader(ctx context.Context, path string, query url.Values, out any) (http.Header, error) {
+	return c.get(ctx, c.url(path, query), out)
 }
 
 // GetAll follows Link: rel="next" pages and returns the items of every page's JSON array.

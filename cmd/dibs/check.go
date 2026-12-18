@@ -135,9 +135,11 @@ func paint(s, code string, on bool) string {
 
 // colorEnabled honours NO_COLOR (https://no-color.org) and only colours terminals.
 func colorEnabled(w io.Writer) bool {
-	if os.Getenv("NO_COLOR") != "" {
-		return false
-	}
+	return os.Getenv("NO_COLOR") == "" && isTerminal(w)
+}
+
+// isTerminal reports whether w is a terminal (a character device).
+func isTerminal(w io.Writer) bool {
 	f, ok := w.(*os.File)
 	if !ok {
 		return false

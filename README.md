@@ -301,6 +301,31 @@ At most 15 output lines are shown per test or package. When nothing fails it pri
 Flags: `--count N` (runs per test, default 20), `--run REGEX`, `--race` (default true),
 `--timeout D` (default 30m), `--json`.
 
+### `dibs doctor [flags]`
+
+Check that dibs can do its job before you debug anything else. It reports, one line each: whether
+a token was found and where from (`$GITHUB_TOKEN`, `$GH_TOKEN` or `gh auth token`) and whether
+GitHub accepts it, the token's scopes, the remaining REST, search and GraphQL rate limits and when
+they reset, the cache, whether stdout is a terminal (`dibs tui` needs one), and the dibs and Go
+versions. The token itself is never printed.
+
+```console
+$ dibs doctor
+ok    token     from $GITHUB_TOKEN, logged in as octocat
+ok    scopes    classic token, scopes: (none); every dibs command only reads public data, so none is required
+ok    core      4990/5000 left, resets in 42m
+ok    search    30/30 left, resets in 1m
+ok    graphql   5000/5000 left, resets in 59m
+ok    cache     no cache
+ok    terminal  stdout is a terminal; TERM=xterm-256color; NO_COLOR unset
+ok    version   dibs v0.5.0, built with go1.26.1
+```
+
+Each line starts with `ok`, `warn` or `fail`. A rate limit warns when under 10% is left and fails
+at zero. Exit codes: 0 when nothing failed (warnings are fine), 1 when any check failed.
+
+Flags: `--json`.
+
 All commands accept `--json` for scripting.
 
 ## Roadmap
