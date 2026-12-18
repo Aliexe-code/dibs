@@ -42,6 +42,28 @@ func TestGetSendsAuthAndDecodes(t *testing.T) {
 	}
 }
 
+func BenchmarkGetJSONNoCache(b *testing.B) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		fmt.Fprint(w, `{"items":[{"id":1,"title":"one"},{"id":2,"title":"two"}]}`)
+	}))
+	defer srv.Close()
+	c := New("")
+	c.BaseURL = srv.URL
+	type payload struct {
+		Items []struct {
+			ID    int    `json:"id"`
+			Title string `json:"title"`
+		} `json:"items"`
+	}
+	b.ReportAllocs()
+	for i := 0; i < b.N; i++ {
+		var got payload
+		if err := c.Get(context.Background(), "items", nil, &got); err != nil {
+			b.Fatal(err)
+		}
+	}
+}
+
 func TestNotFound(t *testing.T) {
 	c, _ := testClient(t, func(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, `{"message":"Not Found"}`, http.StatusNotFound)
