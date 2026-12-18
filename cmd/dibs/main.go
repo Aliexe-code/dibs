@@ -45,6 +45,7 @@ Commands:
   flaky  run [flags] <packages...> [-- go test flags]
                            Run tests many times and find the ones that fail sometimes.
   doctor [flags]           Check token, rate limits, cache and terminal.
+  preflight [flags] [path] Check a local repository before opening a PR.
   cache  info|clear        Show or delete the on-disk response cache.
   upgrade [flags]          Replace dibs with a newer release, or install the one you name.
   version                  Print the version
@@ -113,6 +114,8 @@ func run(ctx context.Context, args []string, stdout, stderr io.Writer) error {
 		return runFlaky(ctx, rest, stdout, stderr)
 	case "doctor":
 		return runDoctor(ctx, rest, stdout, stderr)
+	case "preflight":
+		return runPreflight(ctx, rest, stdout, stderr)
 	case "upgrade":
 		return runUpgrade(ctx, rest, stdout, stderr)
 	case "version", "--version", "-v":
