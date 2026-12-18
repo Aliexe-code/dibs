@@ -43,12 +43,12 @@ arm64) and `checksums.txt` from the [releases page](https://github.com/Aliexe-co
 check the archive, and put the `dibs` binary somewhere on your `PATH`:
 
 ```sh
-grep ' dibs_0.5.0_linux_amd64.tar.gz$' checksums.txt | sha256sum -c -   # shasum -a 256 -c - on macOS
-tar -xzf dibs_0.5.0_linux_amd64.tar.gz dibs
+grep ' dibs_0.7.0_linux_amd64.tar.gz$' checksums.txt | sha256sum -c -   # shasum -a 256 -c - on macOS
+tar -xzf dibs_0.7.0_linux_amd64.tar.gz dibs
 mkdir -p ~/.local/bin && mv dibs ~/.local/bin/
 ```
 
-On Windows the archive is a zip: unzip `dibs_0.5.0_windows_amd64.zip` and put `dibs.exe`
+On Windows the archive is a zip: unzip `dibs_0.7.0_windows_amd64.zip` and put `dibs.exe`
 somewhere on your `PATH`, such as `%LOCALAPPDATA%\Programs\dibs`.
 
 ### Other ways
@@ -609,7 +609,8 @@ Use `--json` for scripts and CI.
 - **v0.4**: `tui` (done — your PRs, free issues, review requests, and rules/health drill-down)
 - **v0.5**: `doctor` (done — token, rate limits, cache and terminal checks), response cache (done — `--refresh`, `--no-cache`, `dibs cache`), scan progress (done — progress line, named failures with retry, `--max-requests`)
 - **v0.6**: search from the TUI with saved and recent queries (`config.json`, done), go to any issue or repo (`g`, done), Watch tab in the TUI (done), bare `dibs` opens the TUI (done), Homebrew tap (done)
-- **Later**: opt-in `preflight`, CV export, project recommendations
+- **v0.7**: `dibs upgrade` (done — self-update with checksum checks, replaces the install scripts), opt-in `preflight` (done — local checks before a PR), faster loading (done — My PRs rows appear at once and fill in, fewer requests, connection and response reuse)
+- **Later**: CV export, project recommendations
 
 ## Contributing
 
