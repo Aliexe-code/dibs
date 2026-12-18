@@ -404,7 +404,9 @@ entry is treated as missing. `dibs doctor` reports the cache, and `dibs cache cl
 - **v0.2**: `find` (done — free issues across repos), `watch` (done — be first on new issues), `who` (done — who to ask about a file)
 - **v0.3**: `rules` (done — DCO/CLA/Prow detection), `mine` (done — your open PRs and who's waiting on whom), `flaky` (done — flaky-test issues to take, and local reproduction)
 - **v0.4**: `tui` (done — your PRs, free issues, review requests, and rules/health drill-down)
-- **Later**: local cache, CV export, project recommendations
+- **v0.5**: `doctor` (done — token, rate limits, cache and terminal checks), response cache (done — `--refresh`, `--no-cache`, `dibs cache`), scan progress (done — progress line, named failures with retry, `--max-requests`)
+- **v0.6**: saved queries and a JSON config, opt-in `preflight`, watch in the TUI
+- **Later**: CV export, project recommendations
 
 ## Contributing
 
