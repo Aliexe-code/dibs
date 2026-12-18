@@ -241,7 +241,7 @@ func TestTUISourcesCallThroughClientHook(t *testing.T) {
 	newClient = func() *github.Client { return client }
 	t.Cleanup(func() { newClient = old })
 
-	src := tuiSources("alice", 5, 21*24*time.Hour, nil, false)
+	src := tuiSources("alice", 5, 21*24*time.Hour, 0, nil, false)
 	ctx := context.Background()
 	q := find.Query{Scopes: []string{"o/r"}, Labels: []string{"good first issue"}, StaleAfter: 21 * 24 * time.Hour, Limit: 5}
 
@@ -338,7 +338,7 @@ func TestTUICheckUsesTheStaleDaysFlagUnlessTheSearchSaysOtherwise(t *testing.T) 
 		{21 * day, 0, check.Claimed},          // and a long one keeps the claim alive
 		{21 * day, 5 * day, check.StaleClaim}, // the current search wins over the flag
 	} {
-		rep, err := tuiSources("alice", 20, tc.flag, nil, false).Check(context.Background(), ref, tc.arg)
+		rep, err := tuiSources("alice", 20, tc.flag, 0, nil, false).Check(context.Background(), ref, tc.arg)
 		if err != nil || rep.Verdict != tc.want {
 			t.Errorf("flag %v, arg %v: verdict = %v, %v; want %v", tc.flag, tc.arg, rep.Verdict, err, tc.want)
 		}

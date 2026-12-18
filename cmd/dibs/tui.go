@@ -95,6 +95,7 @@ func runTUI(ctx context.Context, args []string, stdout, stderr io.Writer) error 
 	buildQuery := addQueryFlags(fs)
 	limit := fs.Int("limit", 20, "max issues listed in the Find tab")
 	watchInterval := fs.Duration("watch-interval", 10*time.Minute, "time between Watch polls (minimum 1m)")
+	maxRequests := fs.Int64("max-requests", 0, "maximum GitHub requests per Find or Watch poll (0 = unlimited)")
 	notify := fs.Bool("notify", false, "desktop notification for each newly free issue")
 	fs.Usage = func() { fmt.Fprint(stderr, tuiHelp); fs.PrintDefaults() }
 
@@ -126,7 +127,7 @@ func runTUI(ctx context.Context, args []string, stdout, stderr io.Writer) error 
 		fmt.Fprintln(stderr, "dibs tui needs an interactive terminal")
 		return errReported
 	}
-	return tuiRun(ctx, tuiSources(*user, *limit, q.StaleAfter, store, *notify), opts)
+	return tuiRun(ctx, tuiSources(*user, *limit, q.StaleAfter, *maxRequests, store, *notify), opts)
 }
 
 // savedSearch is the query line of the saved search called name.
@@ -154,17 +155,17 @@ const healthWindowDays = 90
 // in a search typed inside; staleAfter is the --stale-days an issue check uses
 // when the current search does not say. notify enables desktop notifications
 // for newly free Watch issues, through the same notifier as "dibs watch".
-func tuiSources(user string, limit int, staleAfter time.Duration, store tui.SearchStore, notify bool) tui.Sources {
+func tuiSources(user string, limit int, staleAfter time.Duration, maxRequests int64, store tui.SearchStore, notify bool) tui.Sources {
 	client := newClient()
 	src := tui.Sources{
 		Mine: func(ctx context.Context) (mine.Report, error) {
 			return mine.Run(ctx, client, mine.Options{User: user}, time.Now())
 		},
 		Find: func(ctx context.Context, q find.Query, progress func(find.Progress)) (find.Result, error) {
-			return find.Run(ctx, client, q, time.Now(), find.Options{Progress: progress, Retries: 1})
+			return find.Run(ctx, client, q, time.Now(), find.Options{Progress: progress, Retries: 1, MaxRequests: maxRequests})
 		},
 		RetryFind: func(ctx context.Context, q find.Query, prev find.Result) (find.Result, error) {
-			return find.Retry(ctx, client, prev, q, time.Now(), find.Options{Retries: 1})
+			return find.Retry(ctx, client, prev, q, time.Now(), find.Options{Retries: 1, MaxRequests: maxRequests})
 		},
 		Check: func(ctx context.Context, ref github.IssueRef, stale time.Duration) (check.Report, error) {
 			if stale == 0 {
@@ -190,7 +191,7 @@ func tuiSources(user string, limit int, staleAfter time.Duration, store tui.Sear
 			// neither announces what the other already did.
 			p := watch.NewPoller(client, q, watch.Options{
 				StatePath: path,
-				Find:      find.Options{Retries: 1},
+				Find:      find.Options{Retries: 1, MaxRequests: maxRequests},
 			})
 			return p.Poll(ctx, progress)
 		},

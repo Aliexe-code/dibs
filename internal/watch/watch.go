@@ -91,6 +91,11 @@ func NewPoller(c *github.Client, q find.Query, opts Options) *Poller {
 // The state is saved before Poll returns, so the caller can announce New
 // afterwards without the next poll announcing it again.
 func (p *Poller) Poll(ctx context.Context, progress func(find.Progress)) (Poll, error) {
+	unlock, err := acquireStateLock(ctx, p.opts.StatePath)
+	if err != nil {
+		return Poll{}, &StateError{Err: err}
+	}
+	defer unlock()
 	if !p.loaded {
 		seen, first, err := loadState(p.opts.StatePath)
 		if err != nil {
@@ -158,6 +163,36 @@ func (p *Poller) Poll(ctx context.Context, progress func(find.Progress)) (Poll, 
 		}
 	}
 	return poll, nil
+}
+
+// acquireStateLock serializes the read/scan/write transaction shared by the
+// CLI and TUI. The lock file is created exclusively and removed after Poll;
+// callers waiting for another process retry until their context is cancelled.
+func acquireStateLock(ctx context.Context, path string) (func(), error) {
+	if path == "" {
+		return func() {}, nil
+	}
+	lockPath := path + ".lock"
+	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+		return nil, fmt.Errorf("watch: save state lock %s: %w", path, err)
+	}
+	for {
+		f, err := os.OpenFile(lockPath, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0o600)
+		if err == nil {
+			f.Close()
+			return func() { _ = os.Remove(lockPath) }, nil
+		}
+		if !errors.Is(err, os.ErrExist) {
+			return nil, fmt.Errorf("watch: save state lock %s: %w", path, err)
+		}
+		t := time.NewTimer(25 * time.Millisecond)
+		select {
+		case <-ctx.Done():
+			t.Stop()
+			return nil, ctx.Err()
+		case <-t.C:
+		}
+	}
 }
 
 // Run polls q until Polls is reached or ctx is cancelled, calling emit for
