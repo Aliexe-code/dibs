@@ -121,3 +121,11 @@ func TestPlainForbiddenIsNotRetried(t *testing.T) {
 		t.Fatalf("calls = %d, want 1", calls.Load())
 	}
 }
+
+func TestGetHeader(t *testing.T) {
+	c, _ := testClient(t, func(w http.ResponseWriter, r *http.Request) { w.Header().Set("X-Test", "yes"); fmt.Fprint(w, `{}`) })
+	h, err := c.GetHeader(context.Background(), "user", nil, &struct{}{})
+	if err != nil || h.Get("X-Test") != "yes" {
+		t.Fatalf("header = %v, err = %v", h, err)
+	}
+}

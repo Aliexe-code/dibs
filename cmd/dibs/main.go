@@ -40,6 +40,7 @@ Commands:
                            Flaky-test issues free to take.
   flaky  run [flags] <packages...> [-- go test flags]
                            Run tests many times and find the ones that fail sometimes.
+  doctor [flags]           Check token, rate limits, cache and terminal.
   version                  Print the version
 
 Run "dibs <command> -h" for command flags.
@@ -90,6 +91,8 @@ func run(ctx context.Context, args []string, stdout, stderr io.Writer) error {
 		return runTUI(ctx, rest, stdout, stderr)
 	case "flaky":
 		return runFlaky(ctx, rest, stdout, stderr)
+	case "doctor":
+		return runDoctor(ctx, rest, stdout, stderr)
 	case "version", "--version", "-v":
 		fmt.Fprintln(stdout, "dibs", buildVersion())
 		return nil
