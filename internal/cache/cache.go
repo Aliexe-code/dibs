@@ -32,6 +32,8 @@ import (
 // DefaultMaxBytes is the size cap of the cache directory.
 const DefaultMaxBytes = 200 << 20
 
+const processCacheMaxBytes = 8 << 20
+
 // DefaultTTL is how long a TTL-class entry is used without asking GitHub.
 const DefaultTTL = 24 * time.Hour
 
@@ -109,6 +111,14 @@ type Store struct {
 	mu      sync.Mutex
 	scanned bool
 	size    int64
+	mem     map[string]memoryEntry
+	memSize int64
+}
+
+type memoryEntry struct {
+	response github.CachedResponse
+	size     int64
+	modTime  time.Time
 }
 
 var _ github.Cache = (*Store)(nil)
@@ -131,7 +141,7 @@ func Open(dir string) (*Store, error) {
 	if err := os.Chmod(dir, 0o700); err != nil {
 		return nil, err
 	}
-	return &Store{MaxBytes: DefaultMaxBytes, TTL: DefaultTTL, Now: time.Now, dir: dir}, nil
+	return &Store{MaxBytes: DefaultMaxBytes, TTL: DefaultTTL, Now: time.Now, dir: dir, mem: make(map[string]memoryEntry)}, nil
 }
 
 // Key is the hex sha256 of the identity and the URL.
@@ -165,7 +175,19 @@ func (s *Store) Lookup(identity, rawURL string) (github.CachedResponse, bool, bo
 	if class == NoStore {
 		return github.CachedResponse{}, false, false
 	}
-	data, err := os.ReadFile(s.path(identity, rawURL))
+	path := s.path(identity, rawURL)
+	fi, err := os.Stat(path)
+	if err != nil {
+		return github.CachedResponse{}, false, false
+	}
+	key := Key(identity, rawURL)
+	s.mu.Lock()
+	if entry, ok := s.mem[key]; ok && entry.size == fi.Size() && entry.modTime.Equal(fi.ModTime()) {
+		s.mu.Unlock()
+		return s.result(entry.response, class)
+	}
+	s.mu.Unlock()
+	data, err := os.ReadFile(path)
 	if err != nil {
 		return github.CachedResponse{}, false, false
 	}
@@ -173,9 +195,16 @@ func (s *Store) Lookup(identity, rawURL string) (github.CachedResponse, bool, bo
 	if json.Unmarshal(data, &f) != nil || f.Identity != identity || f.URL != rawURL {
 		return github.CachedResponse{}, false, false
 	}
-	age := s.now().Sub(f.Response.StoredAt)
+	s.mu.Lock()
+	s.rememberLocked(key, f.Response, fi.Size(), fi.ModTime())
+	s.mu.Unlock()
+	return s.result(f.Response, class)
+}
+
+func (s *Store) result(r github.CachedResponse, class Class) (github.CachedResponse, bool, bool) {
+	age := s.now().Sub(r.StoredAt)
 	fresh := class == TTL && age >= 0 && age < s.TTL // a future StoredAt (clock skew) is not fresh
-	return f.Response, fresh, true
+	return r, fresh, true
 }
 
 // Store keeps r if the URL's class allows it. Errors are swallowed.
@@ -207,6 +236,30 @@ func (s *Store) Store(identity, rawURL string, r github.CachedResponse) {
 	}
 	s.size += int64(len(data)) - old
 	s.evictLocked()
+	if fi, err := os.Stat(dest); err == nil {
+		s.rememberLocked(Key(identity, rawURL), r, fi.Size(), fi.ModTime())
+	} else {
+		delete(s.mem, Key(identity, rawURL))
+	}
+}
+
+func (s *Store) rememberLocked(key string, r github.CachedResponse, size int64, modTime time.Time) {
+	if s.mem == nil {
+		s.mem = make(map[string]memoryEntry)
+	}
+	if old, ok := s.mem[key]; ok {
+		s.memSize -= old.size
+		delete(s.mem, key)
+	}
+	if size > processCacheMaxBytes {
+		return
+	}
+	if s.memSize+size > processCacheMaxBytes {
+		clear(s.mem)
+		s.memSize = 0
+	}
+	s.mem[key] = memoryEntry{response: r, size: size, modTime: modTime}
+	s.memSize += size
 }
 
 func (s *Store) writeAtomic(dest string, data []byte) error {
@@ -318,6 +371,8 @@ func (s *Store) Stats() (Stats, error) {
 func (s *Store) Clear() error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	clear(s.mem)
+	s.memSize = 0
 	des, err := os.ReadDir(s.dir)
 	if err != nil {
 		if errors.Is(err, os.ErrNotExist) {
