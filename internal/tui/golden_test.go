@@ -9,6 +9,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/Aliexe-code/dibs/internal/config"
 	"github.com/Aliexe-code/dibs/internal/mine"
 )
 
@@ -25,7 +26,7 @@ func golden(t *testing.T, name, got string) {
 		if err := os.MkdirAll("testdata", 0o755); err != nil {
 			t.Fatal(err)
 		}
-		if err := os.WriteFile(path, []byte(got), 0o644); err != nil {
+		if err := os.WriteFile(path, []byte(trimLineSpace(got)), 0o644); err != nil {
 			t.Fatal(err)
 		}
 		return
@@ -34,9 +35,17 @@ func golden(t *testing.T, name, got string) {
 	if err != nil {
 		t.Fatalf("%v (run the tests with -update to create it)", err)
 	}
-	if string(want) != got {
+	if trimLineSpace(string(want)) != trimLineSpace(got) {
 		t.Errorf("%s differs from the golden file (run with -update if the change is intended)\n--- got ---\n%s\n--- want ---\n%s", name, got, want)
 	}
+}
+
+func trimLineSpace(s string) string {
+	lines := strings.Split(s, "\n")
+	for i := range lines {
+		lines[i] = strings.TrimRight(lines[i], " \t")
+	}
+	return strings.Join(lines, "\n")
 }
 
 func TestGoldenScreens(t *testing.T) {
@@ -54,7 +63,7 @@ func TestGoldenScreens(t *testing.T) {
 		{"too-small", nil, 50, 10},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			h := newTestModel(t, (&fakes{}).sources(), Options{User: "alice", FindQuery: "org:etcd-io · good first issue"})
+			h := newTestModel(t, (&fakes{}).sources(), Options{User: "alice"})
 			h.resize(tc.w, tc.h)
 			h.press(tc.keys...)
 			golden(t, tc.name, h.view()+"\n")
@@ -100,6 +109,66 @@ func TestGoldenFindAndDrillDown(t *testing.T) {
 			h := newTestModel(t, (&fakes{}).all(), findOpts)
 			h.resize(tc.w, tc.h)
 			h.press(tc.keys...)
+			golden(t, tc.name, h.view()+"\n")
+		})
+	}
+}
+
+func TestGoldenGotoPrompt(t *testing.T) {
+	t.Run("empty", func(t *testing.T) {
+		h := newTestModel(t, (&fakes{}).all(), findOpts)
+		h.resize(100, 30)
+		h.press("g")
+		golden(t, "goto-prompt-empty", h.view()+"\n")
+	})
+	t.Run("recent", func(t *testing.T) {
+		h := newTestModel(t, (&fakes{}).all(), findOpts)
+		h.resize(100, 30)
+		h.gotoInput("https://github.com/etcd-io/bbolt/issues/1400")
+		h.press("esc")
+		h.gotoInput("prometheus/prometheus/")
+		h.press("esc")
+		h.press("g", "up")
+		golden(t, "goto-prompt-recent", h.view()+"\n")
+	})
+	t.Run("error", func(t *testing.T) {
+		h := newTestModel(t, (&fakes{}).all(), findOpts)
+		h.resize(100, 30)
+		h.press("g", "n", "o", "p", "e", "enter")
+		golden(t, "goto-prompt-error", h.view()+"\n")
+	})
+	t.Run("narrow", func(t *testing.T) {
+		h := newTestModel(t, (&fakes{}).all(), findOpts)
+		h.resize(60, 15)
+		h.press("g")
+		golden(t, "goto-prompt-narrow", h.view()+"\n")
+	})
+}
+
+func TestGoldenSearchPrompt(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		cfg  config.Config
+		opts Options
+		keys []string
+		w, h int
+	}{
+		{"find-prompt", savedConfig(), Options{}, []string{"2", "s", "down", "down"}, 100, 30},
+		{"find-prompt-narrow", savedConfig(), Options{}, []string{"2", "s", "down"}, 60, 15},
+		{"find-prompt-error", config.Config{}, Options{}, []string{"2", "--nope", "enter"}, 100, 30},
+		{"find-prompt-empty", config.Config{}, Options{}, []string{"2"}, 100, 30},
+		{"find-save-name", savedConfig(), Options{QueryLine: `org:etcd-io --label "help wanted"`}, []string{"2", "S", "m", "i", "n", "e"}, 100, 30},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			h, _, _ := searchHarness(t, tc.cfg, tc.opts)
+			h.resize(tc.w, tc.h)
+			for _, k := range tc.keys {
+				if k == "--nope" {
+					h.typeText("org:x --nope")
+					continue
+				}
+				h.press(k)
+			}
 			golden(t, tc.name, h.view()+"\n")
 		})
 	}

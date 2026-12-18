@@ -6,12 +6,16 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"strconv"
+	"strings"
 	"sync"
+	"testing"
 	"time"
 
 	tea "charm.land/bubbletea/v2"
 
 	"github.com/Aliexe-code/dibs/internal/check"
+	"github.com/Aliexe-code/dibs/internal/config"
 	"github.com/Aliexe-code/dibs/internal/find"
 	"github.com/Aliexe-code/dibs/internal/github"
 	"github.com/Aliexe-code/dibs/internal/health"
@@ -30,6 +34,9 @@ type fakes struct {
 
 	// Slice 2. Nil fns return the sample reports; the *Calls slices record every call.
 	findCalls   int
+	findQueries []find.Query // the query of every Find call
+	retryQuery  []find.Query // the query of every RetryFind call
+	checkStale  []time.Duration
 	checkCalls  []github.IssueRef
 	rulesCalls  []string
 	healthCalls []string
@@ -45,9 +52,11 @@ type fakes struct {
 // all is sources() with Find, Check, Rules and Health wired as well.
 func (f *fakes) all() Sources {
 	src := f.sources()
-	src.Find = func(_ context.Context, progress func(find.Progress)) (find.Result, error) {
+	src.ParseQuery = fakeParse
+	src.Find = func(_ context.Context, q find.Query, progress func(find.Progress)) (find.Result, error) {
 		f.mu.Lock()
 		f.findCalls++
+		f.findQueries = append(f.findQueries, q)
 		call, fn, prog := f.findCalls, f.findFn, f.findProg
 		f.mu.Unlock()
 		if prog != nil {
@@ -58,8 +67,9 @@ func (f *fakes) all() Sources {
 		}
 		return sampleFind(), nil
 	}
-	src.RetryFind = func(_ context.Context, prev find.Result) (find.Result, error) {
+	src.RetryFind = func(_ context.Context, q find.Query, prev find.Result) (find.Result, error) {
 		f.mu.Lock()
+		f.retryQuery = append(f.retryQuery, q)
 		f.retryCalls = append(f.retryCalls, prev)
 		call, fn := len(f.retryCalls), f.retryFn
 		f.mu.Unlock()
@@ -68,9 +78,10 @@ func (f *fakes) all() Sources {
 		}
 		return recovered(prev), nil
 	}
-	src.Check = func(_ context.Context, ref github.IssueRef) (check.Report, error) {
+	src.Check = func(_ context.Context, ref github.IssueRef, stale time.Duration) (check.Report, error) {
 		f.mu.Lock()
 		f.checkCalls = append(f.checkCalls, ref)
+		f.checkStale = append(f.checkStale, stale)
 		call, fn := len(f.checkCalls), f.checkFn
 		f.mu.Unlock()
 		if fn != nil {
@@ -111,6 +122,13 @@ func (f *fakes) healthRepos() []string {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	return append([]string(nil), f.healthCalls...)
+}
+
+// queries are the queries Find was called with, in order.
+func (f *fakes) queries() []find.Query {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return append([]find.Query(nil), f.findQueries...)
 }
 
 func (f *fakes) numRetries() int {
@@ -335,4 +353,101 @@ func recovered(prev find.Result) find.Result {
 	res.Failed, res.Errors = []find.FailedIssue{}, 0
 	res.Scanned += len(prev.Failed)
 	return res
+}
+
+// defaultStale is the stale-claim window the fake parser gives a line without --stale-days.
+const defaultStale = 21 * 24 * time.Hour
+
+// fakeParse stands in for the CLI's parser: the first plain word is a scope,
+// "--label X" and "--stale-days N" are understood, "--nope" is rejected, and
+// double quotes group words.
+func fakeParse(line string) (find.Query, error) {
+	if strings.Contains(line, "--nope") {
+		return find.Query{}, errors.New("flag provided but not defined: -nope")
+	}
+	words := strings.FieldsFunc(line, func(r rune) bool { return r == ' ' })
+	// Re-join words split inside double quotes.
+	var args []string
+	var open bool
+	for _, w := range words {
+		if open {
+			args[len(args)-1] += " " + w
+		} else {
+			args = append(args, w)
+		}
+		if n := strings.Count(w, `"`); n%2 == 1 {
+			open = !open
+		}
+	}
+	q := find.Query{StaleAfter: defaultStale, Limit: 20}
+	for i := 0; i < len(args); i++ {
+		switch a := args[i]; {
+		case a == "--label" && i+1 < len(args):
+			i++
+			q.Labels = append(q.Labels, strings.Trim(args[i], `"`))
+		case a == "--stale-days" && i+1 < len(args):
+			i++
+			n, err := strconv.Atoi(args[i])
+			if err != nil || n <= 0 {
+				return find.Query{}, errors.New("--stale-days must be more than 0")
+			}
+			q.StaleAfter = time.Duration(n) * 24 * time.Hour
+		case a == "--free-only":
+			q.Want = []check.Verdict{check.Free}
+		case strings.HasPrefix(a, "--"):
+		default:
+			q.Scopes = append(q.Scopes, a)
+		}
+	}
+	if len(q.Scopes) == 0 {
+		return find.Query{}, errors.New("give at least one scope, for example org:etcd-io")
+	}
+	return q, nil
+}
+
+// fakeStore is a SearchStore that records every Save. Nothing in it blocks:
+// tests that need a save "in flight" simply do not run its command yet.
+type fakeStore struct {
+	mu      sync.Mutex
+	cfg     config.Config
+	loadErr error
+	saveErr error
+	saved   []config.Config
+}
+
+func (s *fakeStore) Load() (config.Config, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.cfg, s.loadErr
+}
+
+func (s *fakeStore) Save(c config.Config) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.saved = append(s.saved, c)
+	return s.saveErr
+}
+
+// saves are the configs saved so far, in order.
+func (s *fakeStore) saves() []config.Config {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return append([]config.Config(nil), s.saved...)
+}
+
+// last is the newest saved config; it fails the test when nothing was saved.
+func (s *fakeStore) last(t *testing.T) config.Config {
+	t.Helper()
+	saves := s.saves()
+	if len(saves) == 0 {
+		t.Fatal("nothing was saved")
+	}
+	return saves[len(saves)-1]
+}
+
+// withSearches is all() with a store wired in.
+func (f *fakes) withSearches(store *fakeStore) Sources {
+	src := f.all()
+	src.Searches = store
+	return src
 }

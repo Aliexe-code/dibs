@@ -87,7 +87,7 @@ func runWatch(ctx context.Context, args []string, stdout, stderr io.Writer) erro
 
 	statePath := *stateFlag
 	if statePath == "" {
-		p, err := defaultWatchStatePath(q)
+		p, err := watchStatePath(q)
 		if err != nil {
 			return err
 		}
@@ -156,6 +156,9 @@ func printWatchIssue(w io.Writer, rep check.Report) {
 		rep.LastActivity.Format("2006-01-02 15:04"), rep.Verdict, rep.Repo, rep.Number, title)
 	fmt.Fprintf(w, "  %s\n", rep.URL)
 }
+
+// watchStatePath is defaultWatchStatePath; replaceable in tests.
+var watchStatePath = defaultWatchStatePath
 
 // defaultWatchStatePath returns <UserCacheDir>/dibs/watch-<12 hex>.json where
 // the hash covers the normalized query, so the same query always lands on

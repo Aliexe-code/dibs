@@ -70,6 +70,9 @@ func (l *labelFlags) Set(v string) error {
 	return nil
 }
 
+// defaultStaleDays is the default of --stale-days: days of silence after which a claim counts as stale.
+const defaultStaleDays = 21
+
 // addQueryFlags registers the flags shared by find and watch (--label,
 // --text, --days, --stale-days, --free-only) and returns a builder that
 // turns the parsed values and the positional scopes into a find.Query.
@@ -79,7 +82,7 @@ func addQueryFlags(fs *flag.FlagSet) func(scopes []string) find.Query {
 	fs.Var(&labels, "label", "label to require (repeatable, OR-ed)")
 	text := fs.String("text", "", "extra search terms, appended verbatim")
 	days := fs.Int("days", 0, "only issues updated in the last N days (0 = no limit)")
-	staleDays := fs.Int("stale-days", 21, "days of silence after which a claim counts as stale")
+	staleDays := fs.Int("stale-days", defaultStaleDays, "days of silence after which a claim counts as stale")
 	freeOnly := fs.Bool("free-only", false, "only show FREE issues (hide STALE-CLAIM)")
 	return func(scopes []string) find.Query {
 		q := find.Query{

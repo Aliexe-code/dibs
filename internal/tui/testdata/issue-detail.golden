@@ -1,30 +1,30 @@
  dibs · alice
- 1 My PRs · 2 Find · 3 Review requests
-  Find › etcd-io/bbolt#1400                                                                         
-                                                                                                    
-  db: Open accepts a file truncated below meta.Pgid, then faults on the first page access           
-                                                                                                    
-  URL          https://github.com/etcd-io/bbolt/issues/1400                                         
-  Verdict      STALE-CLAIM                                                                          
-  Advice       Reproduce it, then comment with the root cause and your proposed fix.                
-  Labels       good first issue, help wanted                                                        
-  Author       @maintainer                                                                          
-  Created      2026-11-26 (21d ago)                                                                 
-  Last active  24h ago                                                                              
-                                                                                                    
-  Claims (1)                                                                                        
-    @alice via comment, since 2026-11-07, last active 30d ago  STALE                                
-                                                                                                    
-  Linked PRs (1)                                                                                    
-    #1401 closed @alice, 20d ago: db: reject truncated files                                        
-                                                                                                    
-  Recent comments                                                                                   
-    2026-11-07 @alice: I'll take this one.                                                          
-    2026-11-08 @maintainer: Sure, go ahead. Please add a test.                                      
-    2026-11-17 @alice: Sorry, I no longer have time for this.                                       
-                                                                                                    
-                                                                                                    
-                                                                                                    
-                                                                                                    
- 
-esc back • c recheck • o open • y copy • r rules • h health • ↑/↓ scroll • ? help • q quit
+  1 My PRs · 2 Find · 3 Review requests · 4 Watch
+  Find › etcd-io/bbolt#1400
+
+  db: Open accepts a file truncated below meta.Pgid, then faults on the first page access
+
+  URL          https://github.com/etcd-io/bbolt/issues/1400
+  Verdict      STALE-CLAIM
+  Advice       Reproduce it, then comment with the root cause and your proposed fix.
+  Labels       good first issue, help wanted
+  Author       @maintainer
+  Created      2026-11-26 (21d ago)
+  Last active  24h ago
+
+  Claims (1)
+    @alice via comment, since 2026-11-07, last active 30d ago  STALE
+
+  Linked PRs (1)
+    #1401 closed @alice, 20d ago: db: reject truncated files
+
+  Recent comments
+    2026-11-07 @alice: I'll take this one.
+    2026-11-08 @maintainer: Sure, go ahead. Please add a test.
+    2026-11-17 @alice: Sorry, I no longer have time for this.
+
+
+
+
+
+g go to • esc back • c recheck • o open • y copy • r rules • h health • ↑/↓ scroll • ? help • q quit

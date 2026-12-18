@@ -5,10 +5,15 @@ package tui
 import (
 	"fmt"
 	"strings"
+	"time"
 
+	"charm.land/bubbles/v2/key"
+	"charm.land/bubbles/v2/progress"
 	tea "charm.land/bubbletea/v2"
 	"charm.land/lipgloss/v2"
 	"github.com/charmbracelet/x/ansi"
+
+	"github.com/Aliexe-code/dibs/internal/textfmt"
 )
 
 // headerHeight is the title line plus the tab bar.
@@ -38,32 +43,62 @@ func (m *model) header() string {
 	if user == "" {
 		user = m.rep.User
 	}
-	s := "dibs"
+	plain := "dibs"
+	styled := m.th.title.Render("dibs")
 	if user != "" {
-		s += " · " + user
+		plain += " · " + user
+		styled += m.th.muted.Render(" · ") + m.th.accent.Render(user)
 	}
-	return " " + m.th.title.Render(s)
+	if (m.tab == tabFind || m.tab == tabWatch) && m.queryLine != "" && m.top() == nil {
+		qLabel := m.queryLine
+		if name := m.savedNameOf(m.queryLine); name != "" {
+			qLabel = name
+		}
+		plain += " · " + qLabel
+		styled += m.th.muted.Render(" · ") + m.th.repo.Render(qLabel)
+	}
+	if m.tab == tabFind && m.findFreeOnly && m.top() == nil {
+		plain += " [FREE only]"
+		styled += " " + m.th.ok.Bold(true).Render("[FREE only]")
+	}
+	if m.width > 2 && ansi.StringWidth(plain) > m.width-2 {
+		return " " + m.th.title.Render(ansi.Truncate(plain, m.width-2, "…"))
+	}
+	return " " + styled
 }
 
 func (m *model) tabBar() string {
-	names := [numTabs]string{"1 My PRs", "2 Find", "3 Review requests"}
+	names := [numTabs]string{"1 My PRs", "2 Find", "3 Review requests", "4 Watch"}
+	unseen := m.watchUnseen()
+	if unseen > 0 {
+		names[tabWatch] += fmt.Sprintf(" (%d)", unseen)
+	}
 	parts := make([]string, numTabs)
 	for i, n := range names {
-		if tab(i) == m.tab {
+		switch {
+		case tab(i) == m.tab:
 			parts[i] = m.th.tabOn.Render(n)
-		} else {
+		case tab(i) == tabWatch && unseen > 0:
+			badge := fmt.Sprintf(" (%d)", unseen)
+			parts[i] = lipgloss.NewStyle().Padding(0, 1).Render(
+				m.th.tabOff.UnsetPadding().Render("4 Watch") + m.th.tabBadge.Render(badge))
+		default:
 			parts[i] = m.th.tabOff.Render(n)
 		}
 	}
-	return " " + strings.Join(parts, m.th.muted.Render(" · "))
+	return " " + strings.Join(parts, m.th.muted.Render("·"))
 }
 
 // footer is the status line followed by the help.
 func (m *model) footer() string {
-	return m.statusLine() + "\n" + m.help.View(m.helpSet())
+	h := m.helpSet()
+	return m.statusLine() + "\n" + m.help.View(h)
 }
 
 func (m *model) helpSet() helpSet {
+	if m.prompt != nil {
+		return m.promptHelp()
+	}
 	if top := m.top(); top != nil {
 		switch top.kind {
 		case screenPR:
@@ -76,14 +111,100 @@ func (m *model) helpSet() helpSet {
 		return m.keys.helpFor(helpHealth)
 	}
 	switch {
+	case m.stateOf(m.tab) == stateNoQuery:
+		h := m.keys.helpFor(helpFindIdle)
+		if m.tab != tabFind || !m.opts.NoToken || m.noTokenDismissed {
+			h = h.without("x")
+		}
+		return h
 	case !m.showingList():
-		return m.keys.helpFor(helpIdle)
+		if m.tab == tabWatch && m.watchLoad.loaded {
+			return m.keys.helpFor(helpWatchEmpty).with(m.searchKeys()...)
+		}
+		if m.tab == tabFind && m.findLoad.loaded && m.findFreeOnly {
+			all := m.keys.freeOnly
+			all.SetHelp("f", "all verdicts")
+			return m.keys.helpFor(helpIdle).with(append(m.searchKeys(), all)...)
+		}
+		return m.keys.helpFor(helpIdle).with(m.searchKeys()...)
 	case m.tab == tabReview:
 		return m.keys.helpFor(helpReview)
 	case m.tab == tabFind && m.canRetry():
-		return m.keys.helpFor(helpFindFailed)
+		return m.findHelpWithToggle(helpFindFailed).with(m.searchKeys()...)
+	case m.tab == tabFind:
+		return m.findHelpWithToggle(helpFind).with(m.searchKeys()...)
+	case m.tab == tabWatch:
+		return m.keys.helpFor(helpWatch).with(m.searchKeys()...)
 	}
 	return m.keys.helpFor(helpMine)
+}
+
+func (m *model) findHelpWithToggle(c helpCtx) helpSet {
+	h := m.keys.helpFor(c)
+	if m.queryFreeOnly() {
+		return h.without("f")
+	}
+	if m.findFreeOnly {
+		for i := range h.short {
+			if h.short[i].Help().Key == "f" {
+				h.short[i].SetHelp("f", "all verdicts")
+			}
+		}
+		for c := range h.full {
+			for i := range h.full[c] {
+				if h.full[c][i].Help().Key == "f" {
+					h.full[c][i].SetHelp("f", "all verdicts")
+				}
+			}
+		}
+	}
+	return h
+}
+
+// searchKeys are the keys that search from the Find and Watch tabs: s when
+// searching is possible, and S (Find only) when there is a search to save and
+// somewhere to save it.
+func (m *model) searchKeys() []key.Binding {
+	switch {
+	case m.tab == tabFind && m.src.ParseQuery != nil && m.src.Find != nil:
+		keys := []key.Binding{m.keys.search}
+		if m.queryLine != "" && m.src.Searches != nil && m.cfgErr == nil {
+			keys = append(keys, m.keys.save)
+		}
+		return keys
+	case m.tab == tabWatch && m.src.ParseQuery != nil && m.src.Watch != nil:
+		return []key.Binding{m.keys.search}
+	}
+	return nil
+}
+
+// promptHelp is the help while a prompt is open: only the keys that would do
+// something now.
+func (m *model) promptHelp() helpSet {
+	switch m.prompt.kind {
+	case promptName:
+		return m.keys.helpFor(helpPromptName)
+	case promptGoto:
+		h := m.keys.helpFor(helpPromptGoto)
+		if len(m.targetHistory) == 0 {
+			return h.without("↑/↓")
+		}
+		return h
+	}
+	h := m.keys.helpFor(helpPromptSearch)
+	if m.prompt.input.Value() != "" {
+		h = h.without("tab")
+	}
+	e, picked := m.picked()
+	if len(m.entries()) == 0 {
+		h = h.without("↑/↓")
+	}
+	if !picked {
+		h = h.without("ctrl+d", "ctrl+x")
+	} else if !e.saved {
+		h = h.without("ctrl+d")
+	}
+	return h
 }
 
 // statusLine is one line: a transient message, else "Refreshing…", else the
@@ -96,15 +217,52 @@ func (m *model) statusLine() string {
 	case m.status != "":
 		s = m.th.ok.Render(m.status)
 	case m.busy() && m.hasContent():
-		s = m.spin.View() + m.th.muted.Render(" Refreshing…"+m.progressSuffix())
+		s = m.spin.View() + m.th.accent.Render(" Refreshing…") + m.th.muted.Render(m.progressSuffix())
 	case m.top() != nil:
 		s = m.scrollHint(m.top())
 	case m.tab == tabFind && m.findLoad.loaded:
 		s = m.findSummary()
+	case m.tab == tabWatch:
+		s = m.watchSummary()
 	case m.tab != tabFind && m.load.loaded && len(m.rep.Notes) > 0:
 		s = m.th.muted.Render("note: " + strings.Join(m.rep.Notes, " · "))
 	}
 	return " " + ansi.Truncate(s, max(m.width-2, 1), "…")
+}
+
+// watchSummary is the Watch tab's footer: the last poll's error (if any), when
+// the next check is due, and the last successful poll's summary.
+func (m *model) watchSummary() string {
+	var parts []string
+	dots := m.th.muted.Render(" · ")
+	if m.watchErr != nil {
+		parts = append(parts, m.th.err.Render("poll failed: "+textfmt.OneLine(m.watchErr.Error())))
+	}
+	if next := m.nextCheckText(); next != "" {
+		parts = append(parts, m.th.muted.Render(next))
+	}
+	if m.watchLast != "" {
+		parts = append(parts, m.th.muted.Render(m.watchLast))
+	}
+	if len(parts) == 0 {
+		return ""
+	}
+	return strings.Join(parts, dots)
+}
+
+// nextCheckText is "next check in 7m" for the footer.
+func (m *model) nextCheckText() string {
+	if m.watchNext.IsZero() {
+		return ""
+	}
+	left := m.watchNext.Sub(m.src.Now())
+	switch {
+	case left <= 0:
+		return "next check due"
+	case left < time.Minute:
+		return "next check in <1m"
+	}
+	return fmt.Sprintf("next check in %dm", int((left+time.Minute-1)/time.Minute))
 }
 
 // canRetry reports whether F would re-check some failed issues.
@@ -122,18 +280,29 @@ func (m *model) findSummary() string {
 		if m.src.RetryFind != nil {
 			hint += ", press F to retry them"
 		}
-		summary = ansi.Truncate(summary, max(m.width-2-ansi.StringWidth(hint), 1), "…") + hint
+		summary = ansi.Truncate(summary, max(m.width-2-ansi.StringWidth(hint), 1), "…")
+		return m.th.muted.Render(summary) + m.th.err.Render(hint)
 	}
 	return m.th.muted.Render(summary)
 }
 
-// progressSuffix is " 37/120" while a Find load with known progress is in
-// flight on the Find tab, else "".
+// progressSuffix is " 37/120" while a Find or Watch scan with known progress
+// is in flight on its tab, else "".
 func (m *model) progressSuffix() string {
-	if !m.findLoad.loading || m.tab != tabFind || m.top() != nil || m.findProg.Total == 0 {
+	if m.top() != nil {
 		return ""
 	}
-	return fmt.Sprintf(" %d/%d", m.findProg.Checked, m.findProg.Total)
+	switch m.tab {
+	case tabFind:
+		if m.findLoad.loading && m.findProg.Total > 0 {
+			return fmt.Sprintf(" %d/%d", m.findProg.Checked, m.findProg.Total)
+		}
+	case tabWatch:
+		if m.watchLoad.loading && m.watchProg.Total > 0 {
+			return fmt.Sprintf(" %d/%d", m.watchProg.Checked, m.watchProg.Total)
+		}
+	}
+	return ""
 }
 
 // hasContent reports whether something is already on screen to refresh, as
@@ -142,8 +311,11 @@ func (m *model) hasContent() bool {
 	if top := m.top(); top != nil {
 		return top.load.loaded
 	}
-	if m.tab == tabFind {
+	switch m.tab {
+	case tabFind:
 		return m.findLoad.loaded
+	case tabWatch:
+		return m.watchLoad.loaded
 	}
 	return m.load.loaded
 }
@@ -157,28 +329,82 @@ func (m *model) scrollHint(s *screen) string {
 }
 
 func (m *model) body() string {
+	if m.prompt != nil {
+		return m.promptBody()
+	}
 	if top := m.top(); top != nil {
 		return top.vp.View()
 	}
 	switch m.stateOf(m.tab) {
 	case stateUnavailable:
-		if m.tab == tabFind {
+		switch m.tab {
+		case tabFind:
 			return m.message("Nothing to search yet. Start dibs with a scope, for example:", "",
 				"  "+m.th.accent.Render(`dibs tui org:etcd-io --label "good first issue"`))
+		case tabWatch:
+			return m.message("The Watch tab is not available.")
 		}
 		return m.message("My PRs and review requests are not available.")
+	case stateNoQuery:
+		if m.tab == tabWatch {
+			card := m.th.box.Width(max(m.width-6, 20)).Render(strings.Join([]string{
+				"No search to watch yet. Press " + m.th.accent.Bold(true).Render("s") + " to search or pick a saved search, for example:",
+				"",
+				"  " + m.th.accent.Bold(true).Render(exampleQuery),
+			}, "\n"))
+			return m.message(strings.Split(card, "\n")...)
+		}
+		card := m.th.box.Width(max(m.width-6, 20)).Render(strings.Join([]string{
+			"No search yet. Press " + m.th.accent.Bold(true).Render("s") + " to search, for example:",
+			"",
+			"  " + m.th.accent.Bold(true).Render(exampleQuery),
+			"",
+			m.th.muted.Render("Save a search with S; press ? for all keys."),
+		}, "\n"))
+		var lines []string
+		if m.opts.NoToken && !m.noTokenDismissed {
+			warn := m.th.warnBox.Width(max(m.width-6, 20)).Render(strings.Join([]string{
+				m.th.unknown.Bold(true).Render("No GitHub token found. Anonymous access is limited to 60 requests an hour."),
+				"Run " + m.th.repo.Render("gh auth login") + " or set " + m.th.repo.Render("GITHUB_TOKEN") + ".  " + m.th.muted.Render("(x to dismiss)"),
+			}, "\n"))
+			lines = append(lines, strings.Split(warn, "\n")...)
+			lines = append(lines, "")
+		}
+		lines = append(lines, strings.Split(card, "\n")...)
+		return m.message(lines...)
 	case stateError:
 		err := m.load.err
-		if m.tab == tabFind {
+		switch m.tab {
+		case tabFind:
 			err = m.findLoad.err
+		case tabWatch:
+			err = m.watchErr
 		}
 		return m.message(m.th.err.Render("Could not load: "+err.Error()), "", m.th.muted.Render("press R to retry"))
 	case stateLoading:
-		return m.message(m.spin.View() + " " + m.loadingText())
+		return m.loadingView()
 	case stateEmpty:
 		return m.message(m.emptyText())
 	}
 	return m.activeList().View()
+}
+
+func (m *model) loadingView() string {
+	lines := []string{m.spin.View() + " " + m.th.selected.Render(m.loadingText())}
+	if m.tab == tabFind && m.findProg.Total > 0 {
+		lines = append(lines, "", m.renderProgressBar(&m.findProgBar))
+	} else if m.tab == tabWatch && m.watchProg.Total > 0 {
+		lines = append(lines, "", m.renderProgressBar(&m.watchProgBar))
+	}
+	if (m.tab == tabFind || m.tab == tabWatch) && m.queryLine != "" {
+		lines = append(lines, "", m.th.muted.Render("query: ")+m.th.repo.Render(m.queryLine))
+	}
+	card := m.th.box.Width(max(m.width-6, 20)).Render(strings.Join(lines, "\n"))
+	return m.message(strings.Split(card, "\n")...)
+}
+
+func (m *model) renderProgressBar(bar *progress.Model) string {
+	return bar.View()
 }
 
 func (m *model) loadingText() string {
@@ -187,10 +413,18 @@ func (m *model) loadingText() string {
 		if m.findProg.Total > 0 {
 			return fmt.Sprintf("Checking %d/%d…", m.findProg.Checked, m.findProg.Total)
 		}
-		if m.opts.FindQuery != "" {
-			return "Searching " + m.opts.FindQuery + "…"
+		if m.queryLine != "" {
+			return "Searching " + m.queryLine + "…"
 		}
 		return "Searching…"
+	case tabWatch:
+		if m.watchProg.Total > 0 {
+			return fmt.Sprintf("Checking %d/%d…", m.watchProg.Checked, m.watchProg.Total)
+		}
+		if m.queryLine != "" {
+			return "Checking " + m.queryLine + "…"
+		}
+		return "Checking…"
 	case tabReview:
 		return "Loading review requests…"
 	}
@@ -200,10 +434,24 @@ func (m *model) loadingText() string {
 func (m *model) emptyText() string {
 	switch m.tab {
 	case tabFind:
-		if m.opts.FindQuery != "" {
-			return "No free issues found for " + m.opts.FindQuery + "."
+		if m.findFreeOnly {
+			return "No FREE issues in this result. Press f to show stale-claimed issues too."
+		}
+		if m.queryLine != "" {
+			return "No free issues found for " + m.queryLine + "."
 		}
 		return "No free issues found."
+	case tabWatch:
+		if m.watchAll {
+			if m.queryLine != "" {
+				return "No free issues found for " + m.queryLine + "."
+			}
+			return "No free issues found."
+		}
+		if m.queryLine != "" {
+			return "No new issues yet for " + m.queryLine + ". Press a to show all current."
+		}
+		return "No new issues yet. Press a to show all current."
 	case tabReview:
 		return "Nobody has asked for your review."
 	}

@@ -26,6 +26,8 @@ const usage = `dibs: find open source issues that are actually free.
 Usage:
   dibs <command> [flags] [arguments]
 
+Run plain dibs in a terminal to open the interactive TUI.
+
 Commands:
   health <owner/repo>...   How welcoming is this project to outside contributors?
   check  <issue>           Is this issue free to work on?
@@ -77,6 +79,9 @@ func main() {
 
 func run(ctx context.Context, args []string, stdout, stderr io.Writer) error {
 	if len(args) == 0 {
+		if tuiIsInteractive(stdout) {
+			return runTUI(ctx, nil, stdout, stderr)
+		}
 		fmt.Fprint(stderr, usage)
 		return errUsage
 	}
@@ -154,16 +159,14 @@ func stripGlobalFlags(args []string) (rest []string, noCache, refresh bool) {
 	return rest, noCache, refresh
 }
 
-// parseFlags parses flags that may appear before, between or after positional
-// arguments ("dibs health a/b --json c/d"), which the flag package alone does not allow.
-func parseFlags(fs *flag.FlagSet, args []string) ([]string, error) {
+// parseArgs parses flags that may appear before, between or after positional
+// arguments ("dibs health a/b --json c/d"), which the flag package alone does not
+// allow. It returns the flag package's own error, flag.ErrHelp included.
+func parseArgs(fs *flag.FlagSet, args []string) ([]string, error) {
 	var positional []string
 	for {
 		if err := fs.Parse(args); err != nil {
-			if errors.Is(err, flag.ErrHelp) {
-				return nil, flag.ErrHelp // -h: usage already printed, exit 0
-			}
-			return nil, errUsage
+			return nil, err
 		}
 		if fs.NArg() == 0 {
 			return positional, nil
@@ -171,6 +174,20 @@ func parseFlags(fs *flag.FlagSet, args []string) ([]string, error) {
 		positional = append(positional, fs.Arg(0))
 		args = fs.Args()[1:]
 	}
+}
+
+// parseFlags is parseArgs for the commands: a flag error has already been
+// printed by the flag set, so it becomes errUsage (exit 2), and -h becomes
+// flag.ErrHelp (exit 0).
+func parseFlags(fs *flag.FlagSet, args []string) ([]string, error) {
+	positional, err := parseArgs(fs, args)
+	switch {
+	case err == nil:
+		return positional, nil
+	case errors.Is(err, flag.ErrHelp):
+		return nil, flag.ErrHelp // -h: usage already printed, exit 0
+	}
+	return nil, errUsage
 }
 
 func buildVersion() string {

@@ -13,21 +13,25 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"sort"
 	"strings"
 	"time"
 
 	"charm.land/bubbles/v2/help"
 	"charm.land/bubbles/v2/key"
 	"charm.land/bubbles/v2/list"
+	"charm.land/bubbles/v2/progress"
 	"charm.land/bubbles/v2/spinner"
 	tea "charm.land/bubbletea/v2"
 
 	"github.com/Aliexe-code/dibs/internal/check"
+	"github.com/Aliexe-code/dibs/internal/config"
 	"github.com/Aliexe-code/dibs/internal/find"
 	"github.com/Aliexe-code/dibs/internal/github"
 	"github.com/Aliexe-code/dibs/internal/health"
 	"github.com/Aliexe-code/dibs/internal/mine"
 	"github.com/Aliexe-code/dibs/internal/rules"
+	"github.com/Aliexe-code/dibs/internal/watch"
 )
 
 // Sources is the only seam: everything that touches the network or the OS. The
@@ -35,24 +39,56 @@ import (
 // feature in the UI.
 type Sources struct {
 	Mine func(ctx context.Context) (mine.Report, error) // own PRs + review requests
-	// Find runs the search fixed by the CLI flags. It may call progress (from
-	// any goroutine, but never concurrently with itself) to report how far the
-	// scan has got; the UI never makes it wait.
-	Find func(ctx context.Context, progress func(find.Progress)) (find.Result, error)
-	// RetryFind re-checks only the issues in prev.Failed and returns prev with
+	// Find runs q. It may call progress (from any goroutine, but never
+	// concurrently with itself) to report how far the scan has got; the UI
+	// never makes it wait.
+	Find func(ctx context.Context, q find.Query, progress func(find.Progress)) (find.Result, error)
+	// RetryFind re-checks only prev.Failed of a run of q and returns prev with
 	// them merged in. Nil means the F key does nothing.
-	RetryFind func(ctx context.Context, prev find.Result) (find.Result, error)
-	Check     func(ctx context.Context, ref github.IssueRef) (check.Report, error)
-	Rules     func(ctx context.Context, repo string) (rules.Report, error)
-	Health    func(ctx context.Context, repo string) (health.Report, error)
-	OpenURL   func(url string) error // opens the browser
-	Now       func() time.Time
+	RetryFind func(ctx context.Context, q find.Query, prev find.Result) (find.Result, error)
+	// Check checks one issue. staleAfter is the current search's --stale-days;
+	// 0 means the CLI default.
+	Check  func(ctx context.Context, ref github.IssueRef, staleAfter time.Duration) (check.Report, error)
+	Rules  func(ctx context.Context, repo string) (rules.Report, error)
+	Health func(ctx context.Context, repo string) (health.Report, error)
+	// ParseQuery parses a search line (what you would type after "dibs find").
+	// Nil disables searching from the TUI: no prompt, and the Find tab never
+	// has a search.
+	ParseQuery func(line string) (find.Query, error)
+	// Searches loads and saves saved and recent searches. Nil means nothing is
+	// remembered and S is not available; the prompt still works.
+	Searches SearchStore
+	// Watch runs one poll of the watch for q and returns what it found. It is
+	// called at most one at a time, and must share its state file with
+	// "dibs watch" for the same query. Nil disables the Watch tab.
+	Watch func(ctx context.Context, q find.Query, progress func(find.Progress)) (watch.Poll, error)
+	// Notify sends a desktop notification for a newly free issue. Nil means no
+	// notifications (the Watch tab's --notify is off).
+	Notify func(check.Report) error
+	// Tick waits d and then delivers a message, like tea.Tick. Nil means
+	// tea.Tick; tests replace it so they never wait on a real timer.
+	Tick    func(d time.Duration, fn func(time.Time) tea.Msg) tea.Cmd
+	OpenURL func(url string) error // opens the browser
+	Now     func() time.Time
+}
+
+// SearchStore is where saved and recent searches live (config.Store in the CLI).
+type SearchStore interface {
+	Load() (config.Config, error)
+	Save(config.Config) error
 }
 
 // Options configures what the UI shows.
 type Options struct {
-	FindQuery string // human description of the Find query ("org:etcd-io · good first issue")
-	User      string // shown in the header; the report's user is used when empty
+	User string // shown in the header; the report's user is used when empty
+	// QueryLine is the search the Find tab starts with, as typed after "dibs
+	// find". Empty means: the default saved search, else the most recent one,
+	// else the Find tab opens the search prompt.
+	QueryLine string
+	NoToken   bool // show the first-run anonymous-rate-limit banner
+	// WatchInterval is the time between Watch polls. 0 means 10m; anything
+	// below a minute is raised to a minute.
+	WatchInterval time.Duration
 }
 
 // Minimum terminal size the layout needs.
@@ -61,12 +97,19 @@ const (
 	minHeight = 15
 )
 
+// The Watch tab's polling interval, as "dibs watch" defines it.
+const (
+	defaultWatchInterval = 10 * time.Minute
+	minWatchInterval     = time.Minute
+)
+
 type tab int
 
 const (
 	tabMine tab = iota
 	tabFind
 	tabReview
+	tabWatch
 	numTabs
 )
 
@@ -91,6 +134,34 @@ type findLoaded struct {
 type findProgressMsg struct {
 	seq int
 	p   find.Progress
+}
+
+// watchPolled is the result of one Watch poll, with the notification failure if
+// one happened. Seq says which poll it answers.
+type watchPolled struct {
+	seq       int
+	poll      watch.Poll
+	err       error
+	notifyErr error
+}
+
+// watchProgressMsg is the latest progress of the Watch poll with this seq.
+type watchProgressMsg struct {
+	seq int
+	p   find.Progress
+}
+
+// watchTickMsg is the Watch tab's timer. It polls when a poll is due, and
+// otherwise only refreshes the countdown in the footer. Gen drops ticks
+// scheduled for a search that is no longer watched.
+type watchTickMsg struct{ gen int }
+
+// watchEntry is one row of the Watch tab: an issue, when watch found it free,
+// and whether it is still new.
+type watchEntry struct {
+	c      check.Report
+	found  time.Time
+	unseen bool
 }
 
 // screenLoaded is the result of a load started by a view on the stack (a
@@ -139,8 +210,9 @@ type model struct {
 	sized         bool // a WindowSizeMsg has arrived
 	bodyH         int
 
-	tab   tab
-	stack []*screen // views pushed on top of the tab, top last
+	tab           tab
+	stack         []*screen // views pushed on top of the tab, top last
+	targetHistory []string  // go-to targets, newest first, at most maxTargets
 
 	seq  int // newest Mine load; older results are stale
 	load loadState
@@ -152,16 +224,48 @@ type model struct {
 	findProg find.Progress        // latest progress of the Find load in flight
 	findCh   <-chan find.Progress // where that load's progress arrives; closed when it ends
 
+	watchSeq  int
+	watchLoad loadState
+	watchNew  []watchEntry // issues found in this session, newest first
+	watchCur  []watchEntry // every current free issue of the last poll, newest first
+	watchAll  bool         // show every current free issue, not only this session's new ones
+	watchErr  error        // the last poll's failure; cleared by the next successful poll
+	watchLast string       // last successful poll's summary
+	watchAt   time.Time    // when the last poll started
+	watchNext time.Time    // when the next poll is due; zero means not scheduled
+	watchProg find.Progress
+	watchCh   <-chan find.Progress
+	watchGen  int  // changes when the watched search changes; older ticks are dropped
+	watchTick bool // a tick is outstanding
+	watchBusy bool // a poll command is in flight, even for a search since replaced
+
+	query     find.Query // the current search; valid when queryLine != ""
+	queryLine string     // the current search as typed; empty means no search yet
+	startLine string     // a startup line that did not parse, offered back in the prompt
+	startErr  string     // why startLine did not parse
+
+	cfg       config.Config
+	cfgErr    error // the config could not be read: it is never saved over
+	saving    bool  // a save is in flight
+	saveDirty bool  // the config changed while a save was in flight
+	prompt    *prompt
+
 	screenSeq   int // newest load of any stacked view
 	nextID      int
 	rulesCache  map[string]rules.Report
 	healthCache map[string]health.Report
 
-	mineList   list.Model
-	findList   list.Model
-	reviewList list.Model
-	spin       spinner.Model
-	help       help.Model
+	mineList     list.Model
+	findList     list.Model
+	reviewList   list.Model
+	watchList    list.Model
+	spin         spinner.Model
+	findProgBar  progress.Model
+	watchProgBar progress.Model
+	help         help.Model
+
+	findFreeOnly     bool // client-side toggle on Find: show only FREE issues
+	noTokenDismissed bool // user dismissed the first-run no-token banner
 
 	status    string // transient message shown in the footer
 	statusErr bool
@@ -178,15 +282,56 @@ func newModel(ctx context.Context, src Sources, opts Options) *model {
 	if src.Now == nil {
 		src.Now = time.Now
 	}
+	if opts.WatchInterval <= 0 {
+		opts.WatchInterval = defaultWatchInterval
+	}
+	if opts.WatchInterval < minWatchInterval {
+		opts.WatchInterval = minWatchInterval
+	}
 	m := &model{
-		ctx: ctx, cancel: cancel, src: src, opts: opts, keys: newKeyMap(), spin: spinner.New(), help: help.New(),
+		ctx: ctx, cancel: cancel, src: src, opts: opts, keys: newKeyMap(),
+		spin: spinner.New(spinner.WithSpinner(spinner.MiniDot)), help: help.New(),
 		rulesCache: map[string]rules.Report{}, healthCache: map[string]health.Report{},
 	}
 	m.mineList = newList(&m.th, src.Now)
 	m.findList = newList(&m.th, src.Now)
 	m.reviewList = newList(&m.th, src.Now)
+	m.watchList = newList(&m.th, src.Now)
 	m.applyTheme(true)
+	m.startup()
 	return m
+}
+
+// startup reads the config and picks the first search: opts.QueryLine, else the
+// default saved search, else the most recent one. It reads the config file
+// here, in construction, because it is one small synchronous read that happens
+// before the program starts; Update never does I/O.
+func (m *model) startup() {
+	if m.src.Searches != nil {
+		cfg, err := m.src.Searches.Load()
+		if err != nil {
+			m.cfgErr = err
+			m.setStatus(err.Error(), true)
+		} else {
+			m.cfg = cfg
+		}
+	}
+	line := strings.TrimSpace(m.opts.QueryLine)
+	if line == "" {
+		line, _ = m.cfg.Startup()
+	}
+	if line == "" || m.src.ParseQuery == nil {
+		if m.src.ParseQuery != nil && line == "" {
+			m.tab = tabFind
+		}
+		return
+	}
+	q, err := m.src.ParseQuery(line)
+	if err != nil {
+		m.startLine, m.startErr = line, err.Error()
+		return
+	}
+	m.query, m.queryLine = q, line
 }
 
 func newList(th *theme, now func() time.Time) list.Model {
@@ -221,25 +366,52 @@ func runProgram(parent context.Context, m *model, opts ...tea.ProgramOption) err
 	return err
 }
 
+func newProgressBar(th theme, width int) progress.Model {
+	p := progress.New(progress.WithColors(th.progFrom, th.progTo), progress.WithWidth(max(width, 20)))
+	p.PercentageStyle = th.muted
+	return p
+}
+
+func (m *model) progWidth() int {
+	if !m.sized {
+		return 44
+	}
+	return min(max(m.width-12, 20), 56)
+}
+
 // applyTheme rebuilds the palette for a dark or light terminal background and
 // pushes it into the widgets.
 func (m *model) applyTheme(dark bool) {
 	m.th = newTheme(dark)
+	if m.prompt != nil {
+		m.prompt.restyle(m.th)
+	}
 	m.help.Styles = m.th.helpStyles()
 	m.spin.Style = m.th.accent
-	for _, l := range []*list.Model{&m.mineList, &m.findList, &m.reviewList} {
+	w := m.progWidth()
+	fp, wp := m.findProgBar.Percent(), m.watchProgBar.Percent()
+	m.findProgBar = newProgressBar(m.th, w)
+	m.watchProgBar = newProgressBar(m.th, w)
+	if fp > 0 {
+		m.findProgBar.SetPercent(fp)
+	}
+	if wp > 0 {
+		m.watchProgBar.SetPercent(wp)
+	}
+	for _, l := range []*list.Model{&m.mineList, &m.findList, &m.reviewList, &m.watchList} {
 		l.Styles = m.th.listStyles()
 	}
 }
 
-// Init loads My PRs and asks the terminal for its background colour.
+// Init loads My PRs, starts the Watch poll when there is a search, and asks
+// the terminal for its background colour.
 func (m *model) Init() tea.Cmd {
-	return tea.Batch(m.loadMine(), tea.RequestBackgroundColor)
+	return tea.Batch(m.loadMine(), m.ensureWatch(), tea.RequestBackgroundColor)
 }
 
 // busy reports whether any load is in flight, i.e. whether the spinner must spin.
 func (m *model) busy() bool {
-	if m.load.loading || m.findLoad.loading {
+	if m.load.loading || m.findLoad.loading || m.watchLoad.loading || m.watchBusy {
 		return true
 	}
 	for _, s := range m.stack {
@@ -272,12 +444,15 @@ func (m *model) loadMine() tea.Cmd {
 	}, wasBusy)
 }
 
-// loadFind starts a load of the Find tab.
+// loadFind starts a load of the Find tab for the current search.
 func (m *model) loadFind() tea.Cmd {
-	if m.src.Find == nil {
+	if m.src.Find == nil || m.queryLine == "" {
 		return nil
 	}
-	return m.startFind(m.src.Find, false)
+	fetch, q := m.src.Find, m.query
+	return m.startFind(func(ctx context.Context, progress func(find.Progress)) (find.Result, error) {
+		return fetch(ctx, q, progress)
+	}, false)
 }
 
 // retryFailed re-checks the failed issues of the Find tab, if there are any.
@@ -285,9 +460,9 @@ func (m *model) retryFailed() tea.Cmd {
 	if m.src.RetryFind == nil || m.tab != tabFind || m.top() != nil || m.findLoad.loading || len(m.findRes.Failed) == 0 {
 		return nil
 	}
-	retry, prev := m.src.RetryFind, m.findRes
+	retry, q, prev := m.src.RetryFind, m.query, m.findRes
 	return m.startFind(func(ctx context.Context, _ func(find.Progress)) (find.Result, error) {
-		return retry(ctx, prev)
+		return retry(ctx, q, prev)
 	}, true)
 }
 
@@ -299,6 +474,7 @@ func (m *model) startFind(fetch func(context.Context, func(find.Progress)) (find
 	seq, ctx, wasBusy := m.findSeq, m.ctx, m.busy()
 	m.findLoad.loading, m.findLoad.err = true, nil
 	m.findProg = find.Progress{}
+	m.findProgBar = newProgressBar(m.th, m.progWidth())
 	ch := make(chan find.Progress, 1)
 	m.findCh = ch
 	run := func() tea.Msg {
@@ -345,15 +521,327 @@ func (m *model) onFindProgress(msg findProgressMsg) tea.Cmd {
 		return nil
 	}
 	m.findProg = msg.p
-	return waitProgress(msg.seq, m.findCh)
+	next := waitProgress(msg.seq, m.findCh)
+	if msg.p.Total > 0 {
+		pct := min(max(float64(msg.p.Checked)/float64(msg.p.Total), 0), 1)
+		return tea.Batch(next, m.findProgBar.SetPercent(pct))
+	}
+	return next
 }
 
-// ensureFind loads the Find tab the first time it is shown.
-func (m *model) ensureFind() tea.Cmd {
-	if m.src.Find == nil || m.findLoad.loading || m.findLoad.loaded || m.findLoad.err != nil {
+// watchPoll starts a poll now, if there is a watched search and none is in
+// flight. Notifications for what the poll finds are sent from the same command,
+// never from Update.
+func (m *model) watchPoll() tea.Cmd {
+	if m.src.Watch == nil || m.queryLine == "" || m.watchBusy || m.watchLoad.loading {
 		return nil
 	}
-	return m.loadFind()
+	m.watchSeq++
+	seq, ctx, q := m.watchSeq, m.ctx, m.query
+	fetch, notify := m.src.Watch, m.src.Notify
+	wasBusy := m.busy()
+	m.watchBusy, m.watchLoad.loading = true, true
+	m.watchProg = find.Progress{}
+	m.watchProgBar = newProgressBar(m.th, m.progWidth())
+	ch := make(chan find.Progress, 1)
+	m.watchCh = ch
+	run := func() tea.Msg {
+		defer close(ch)
+		poll, err := fetch(ctx, q, latestWins(ch))
+		if err != nil {
+			return watchPolled{seq: seq, err: err}
+		}
+		var notifyErr error
+		if notify != nil {
+			for _, rep := range poll.New {
+				if err := notify(rep); err != nil && notifyErr == nil {
+					notifyErr = err
+				}
+			}
+		}
+		return watchPolled{seq: seq, poll: poll, notifyErr: notifyErr}
+	}
+	return m.withSpinner(tea.Batch(run, waitProgress(seq, ch)), wasBusy)
+}
+
+// onWatchPolled applies one poll: its new issues become rows, its summary goes
+// to the footer, and the next poll is scheduled. A failure only sets the footer
+// message: the tab keeps what it has and keeps polling.
+func (m *model) onWatchPolled(msg watchPolled) tea.Cmd {
+	if msg.seq != m.watchSeq {
+		// The search changed while this poll was in flight: free the slot and
+		// start the poll of the new search that was waiting for it.
+		m.watchBusy = false
+		return m.ensureWatch()
+	}
+	m.watchBusy, m.watchLoad.loading = false, false
+	var cmds []tea.Cmd
+	if msg.err != nil {
+		m.watchErr = msg.err
+	} else {
+		m.watchErr = nil
+		m.watchLoad.loaded = true
+		m.watchLast = msg.poll.Result.Summary()
+		m.watchAt = msg.poll.At
+		m.addWatchNew(msg.poll)
+		m.watchCur = watchEntries(msg.poll.Current)
+		cmds = append(cmds, route(tabWatch, setItems(&m.watchList, &m.th, m.src.Now, m.watchItems())))
+	}
+	if msg.notifyErr != nil {
+		m.setStatus("desktop notification failed: "+msg.notifyErr.Error(), true)
+	}
+	m.watchNext = m.src.Now().Add(m.opts.WatchInterval)
+	cmds = append(cmds, m.watchSchedule())
+	return tea.Batch(cmds...)
+}
+
+func (m *model) onWatchProgress(msg watchProgressMsg) tea.Cmd {
+	if msg.seq != m.watchSeq || !m.watchLoad.loading {
+		return nil
+	}
+	m.watchProg = msg.p
+	next := waitProgress(msg.seq, m.watchCh)
+	if msg.p.Total > 0 {
+		pct := min(max(float64(msg.p.Checked)/float64(msg.p.Total), 0), 1)
+		return tea.Batch(next, m.watchProgBar.SetPercent(pct))
+	}
+	return next
+}
+
+// onWatchTick fires the Watch timer: it polls when a poll is due, and otherwise
+// just schedules the next tick, which refreshes the footer countdown.
+func (m *model) onWatchTick(msg watchTickMsg) tea.Cmd {
+	if msg.gen != m.watchGen {
+		return nil
+	}
+	m.watchTick = false
+	if m.src.Watch == nil || m.queryLine == "" {
+		return nil
+	}
+	if m.watchLoad.loading {
+		return m.watchSchedule()
+	}
+	if m.watchNext.IsZero() || !m.src.Now().Before(m.watchNext) {
+		return m.watchPoll()
+	}
+	return m.watchSchedule()
+}
+
+// watchSchedule arms the Watch timer, at most once: it fires when the next poll
+// is due, and at least once a minute so the footer countdown stays current.
+func (m *model) watchSchedule() tea.Cmd {
+	if m.src.Watch == nil || m.queryLine == "" || m.watchTick {
+		return nil
+	}
+	m.watchTick = true
+	d := time.Minute
+	if !m.watchLoad.loading && !m.watchNext.IsZero() {
+		if left := m.watchNext.Sub(m.src.Now()); left < d {
+			d = max(left, time.Second)
+		}
+	}
+	tick := m.src.Tick
+	if tick == nil {
+		tick = tea.Tick
+	}
+	gen := m.watchGen
+	return tick(d, func(time.Time) tea.Msg { return watchTickMsg{gen: gen} })
+}
+
+// ensureWatch shows the Watch tab: the first time with a search it polls now.
+func (m *model) ensureWatch() tea.Cmd {
+	if m.src.Watch == nil || m.queryLine == "" {
+		return nil
+	}
+	if m.watchLoad.loading || m.watchLoad.loaded || m.watchErr != nil {
+		return nil
+	}
+	return m.watchPoll()
+}
+
+// resetWatch forgets everything about the watched search, so the next visit
+// polls the new one. A poll in flight for the old search is dropped by its seq.
+func (m *model) resetWatch() {
+	m.watchGen++
+	m.watchSeq++
+	m.watchLoad = loadState{}
+	m.watchNew, m.watchCur = nil, nil
+	m.watchAll = false
+	m.watchErr = nil
+	m.watchLast = ""
+	m.watchAt = time.Time{}
+	m.watchNext = time.Time{}
+	m.watchProg = find.Progress{}
+	m.watchTick = false
+}
+
+// addWatchNew records the issues a poll found as new, newest first. An issue
+// that comes back after a while is marked new again.
+func (m *model) addWatchNew(p watch.Poll) {
+	for _, rep := range p.New {
+		e := watchEntry{c: rep, found: p.At, unseen: true}
+		replaced := false
+		for i := range m.watchNew {
+			if m.watchNew[i].c.URL == rep.URL {
+				m.watchNew[i], replaced = e, true
+				break
+			}
+		}
+		if !replaced {
+			m.watchNew = append(m.watchNew, e)
+		}
+	}
+	sortWatchEntries(m.watchNew)
+}
+
+// watchEntries turns a poll's current issues into rows.
+func watchEntries(found []watch.Found) []watchEntry {
+	es := make([]watchEntry, 0, len(found))
+	for _, f := range found {
+		es = append(es, watchEntry{c: f.Report, found: f.Since})
+	}
+	sortWatchEntries(es)
+	return es
+}
+
+// sortWatchEntries orders rows newest first, keeping find's order for issues
+// found at the same moment.
+func sortWatchEntries(es []watchEntry) {
+	sort.SliceStable(es, func(i, j int) bool { return es[i].found.After(es[j].found) })
+}
+
+// watchItems is the Watch list: this session's new issues, or every current
+// free issue when a is on.
+func (m *model) watchItems() []list.Item {
+	es := m.watchNew
+	if m.watchAll {
+		es = m.watchCur
+	}
+	unseen := map[string]bool{}
+	for _, e := range m.watchNew {
+		if e.unseen {
+			unseen[e.c.URL] = true
+		}
+	}
+	items := make([]list.Item, 0, len(es))
+	for _, e := range es {
+		e.unseen = unseen[e.c.URL]
+		items = append(items, watchItem{e})
+	}
+	return items
+}
+
+// watchUnseen is the number of issues found this session that were not opened.
+func (m *model) watchUnseen() int {
+	n := 0
+	for _, e := range m.watchNew {
+		if e.unseen {
+			n++
+		}
+	}
+	return n
+}
+
+// markSeen clears the "new" marker of the selected Watch row, if any.
+func (m *model) markSeen() tea.Cmd {
+	if m.tab != tabWatch || m.top() != nil {
+		return nil
+	}
+	it, ok := m.activeList().SelectedItem().(watchItem)
+	if !ok || !it.e.unseen {
+		return nil
+	}
+	for i := range m.watchNew {
+		if m.watchNew[i].c.URL == it.e.c.URL {
+			m.watchNew[i].unseen = false
+		}
+	}
+	return route(tabWatch, setItems(&m.watchList, &m.th, m.src.Now, m.watchItems()))
+}
+
+// toggleWatchAll switches the Watch list between this session's new issues
+// and every current free issue of the last poll.
+func (m *model) toggleWatchAll() tea.Cmd {
+	if m.tab != tabWatch || m.top() != nil || m.src.Watch == nil || m.queryLine == "" {
+		return nil
+	}
+	m.watchAll = !m.watchAll
+	return route(tabWatch, setItems(&m.watchList, &m.th, m.src.Now, m.watchItems()))
+}
+
+// ensureFind shows the Find tab: the first time with a search it runs it, and
+// with no search it opens the search prompt.
+func (m *model) ensureFind() tea.Cmd {
+	if m.src.Find == nil {
+		return nil
+	}
+	if m.queryLine == "" {
+		m.openSearchPrompt()
+		return nil
+	}
+	if m.findLoad.loading || m.findLoad.loaded || m.findLoad.err != nil {
+		return nil
+	}
+	return m.runSearch(m.queryLine, m.query)
+}
+
+// runSearch makes line (already parsed into q) the current search: it drops the
+// old results and the old watch, starts the load the current tab needs, and
+// remembers the line as a recent search.
+func (m *model) runSearch(line string, q find.Query) tea.Cmd {
+	m.query, m.queryLine = q, line
+	m.findFreeOnly = false
+	m.startLine, m.startErr = "", ""
+	m.findRes = find.Result{}
+	m.findLoad = loadState{}
+	m.findList.ResetFilter()
+	m.resetWatch()
+	clear := tea.Batch(
+		route(tabFind, setItems(&m.findList, &m.th, m.src.Now, nil)),
+		route(tabWatch, setItems(&m.watchList, &m.th, m.src.Now, nil)),
+	)
+	cmds := []tea.Cmd{clear}
+	if m.tab == tabFind {
+		cmds = append(cmds, m.loadFind())
+	}
+	// The Watch tab follows the current search in the background, whichever
+	// tab the search was typed on.
+	cmds = append(cmds, m.ensureWatch())
+	m.cfg.AddRecent(line)
+	return tea.Batch(append(cmds, m.saveConfig())...)
+}
+
+// savedMsg is the result of one save of the config.
+type savedMsg struct{ err error }
+
+// saveConfig saves the config in the background. Only one save runs at a time,
+// so writes cannot be reordered: a change made while one is in flight marks the
+// config dirty and is saved, newest state first, when that save returns. Nothing
+// is saved when there is no store or the file could not be read, so a hand-edited
+// file with a typo is never overwritten.
+func (m *model) saveConfig() tea.Cmd {
+	if m.src.Searches == nil || m.cfgErr != nil {
+		return nil
+	}
+	if m.saving {
+		m.saveDirty = true
+		return nil
+	}
+	m.saving = true
+	store, snapshot := m.src.Searches, m.cfg
+	return func() tea.Msg { return savedMsg{err: store.Save(snapshot)} }
+}
+
+func (m *model) onSaved(msg savedMsg) tea.Cmd {
+	m.saving = false
+	if msg.err != nil {
+		m.setStatus("could not save searches: "+msg.err.Error(), true)
+	}
+	if m.saveDirty {
+		m.saveDirty = false
+		return m.saveConfig()
+	}
+	return nil
 }
 
 // Update handles one message.
@@ -368,14 +856,39 @@ func (m *model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		if m.busy() {
 			m.spin, cmd = m.spin.Update(msg)
 		}
+	case progress.FrameMsg:
+		var cmds []tea.Cmd
+		if m.findProgBar.IsAnimating() {
+			var c tea.Cmd
+			m.findProgBar, c = m.findProgBar.Update(msg)
+			cmds = append(cmds, c)
+		}
+		if m.watchProgBar.IsAnimating() {
+			var c tea.Cmd
+			m.watchProgBar, c = m.watchProgBar.Update(msg)
+			cmds = append(cmds, c)
+		}
+		cmd = tea.Batch(cmds...)
 	case mineLoaded:
 		cmd = m.onMineLoaded(msg)
 	case findLoaded:
 		cmd = m.onFindLoaded(msg)
 	case findProgressMsg:
 		cmd = m.onFindProgress(msg)
+	case watchPolled:
+		cmd = m.onWatchPolled(msg)
+	case watchProgressMsg:
+		cmd = m.onWatchProgress(msg)
+	case watchTickMsg:
+		cmd = m.onWatchTick(msg)
 	case screenLoaded:
 		m.onScreenLoaded(msg)
+	case savedMsg:
+		cmd = m.onSaved(msg)
+	case tea.PasteMsg:
+		if m.prompt != nil {
+			m.prompt.input, cmd = m.prompt.input.Update(msg)
+		}
 	case openedMsg:
 		if msg.err != nil {
 			m.setStatus(fmt.Sprintf("could not open %s: %v", msg.url, msg.err), true)
@@ -440,7 +953,20 @@ func (m *model) onFindLoaded(msg findLoaded) tea.Cmd {
 	}
 	m.findLoad.loaded, m.findLoad.err = true, nil
 	m.findRes = msg.res
-	return route(tabFind, setItems(&m.findList, &m.th, m.src.Now, issueItems(msg.res.Candidates)))
+	return route(tabFind, setItems(&m.findList, &m.th, m.src.Now, m.findDisplayItems()))
+}
+
+func (m *model) findDisplayItems() []list.Item {
+	if !m.findFreeOnly {
+		return issueItems(m.findRes.Candidates)
+	}
+	var free []check.Report
+	for _, c := range m.findRes.Candidates {
+		if c.Verdict == check.Free {
+			free = append(free, c)
+		}
+	}
+	return issueItems(free)
 }
 
 // route makes the result of cmd return to the list of tab t.
@@ -470,6 +996,9 @@ func (m *model) onKey(msg tea.KeyPressMsg) tea.Cmd {
 		}
 		return nil
 	}
+	if m.prompt != nil {
+		return m.promptKey(msg)
+	}
 	l := m.activeList()
 	if l != nil && len(m.stack) == 0 && l.SettingFilter() {
 		var cmd tea.Cmd // typing a filter: every other key is text
@@ -494,6 +1023,8 @@ func (m *model) onKey(msg tea.KeyPressMsg) tea.Cmd {
 		return m.goTo(tabFind)
 	case key.Matches(msg, k.tab3):
 		return m.goTo(tabReview)
+	case key.Matches(msg, k.tab4):
+		return m.goTo(tabWatch)
 	case key.Matches(msg, k.next):
 		return m.goTo((m.tab + 1) % numTabs)
 	case key.Matches(msg, k.prev):
@@ -504,6 +1035,23 @@ func (m *model) onKey(msg tea.KeyPressMsg) tea.Cmd {
 		return m.refresh()
 	case key.Matches(msg, k.retryFailed):
 		return m.retryFailed()
+	case key.Matches(msg, k.freeOnly) && top == nil && m.tab == tabFind && m.findLoad.loaded && !m.queryFreeOnly():
+		m.findFreeOnly = !m.findFreeOnly
+		return route(tabFind, setItems(&m.findList, &m.th, m.src.Now, m.findDisplayItems()))
+	case key.Matches(msg, k.dismiss) && top == nil && m.tab == tabFind && m.stateOf(tabFind) == stateNoQuery && m.opts.NoToken && !m.noTokenDismissed:
+		m.noTokenDismissed = true
+		return nil
+	case key.Matches(msg, k.search) && top == nil && (m.tab == tabFind || m.tab == tabWatch):
+		m.openSearchPrompt()
+		return nil
+	case key.Matches(msg, k.gotoTarget):
+		m.openGotoPrompt()
+		return nil
+	case key.Matches(msg, k.save) && top == nil && m.tab == tabFind:
+		m.openNamePrompt()
+		return nil
+	case key.Matches(msg, k.watchAll) && top == nil && m.tab == tabWatch:
+		return m.toggleWatchAll()
 	case key.Matches(msg, k.open):
 		return m.openSelected()
 	case key.Matches(msg, k.copy):
@@ -530,16 +1078,24 @@ func (m *model) onKey(msg tea.KeyPressMsg) tea.Cmd {
 	return nil
 }
 
+func (m *model) queryFreeOnly() bool {
+	return len(m.query.Want) == 1 && m.query.Want[0] == check.Free
+}
+
 func (m *model) quit() tea.Cmd {
 	m.cancel()
 	return tea.Quit
 }
 
-// goTo shows a tab, loading Find the first time.
+// goTo shows a tab, loading Find the first time and starting the Watch the
+// first time.
 func (m *model) goTo(t tab) tea.Cmd {
 	m.tab, m.stack = t, nil
-	if t == tabFind {
+	switch t {
+	case tabFind:
 		return m.ensureFind()
+	case tabWatch:
+		return m.ensureWatch()
 	}
 	return nil
 }
@@ -559,9 +1115,11 @@ func (m *model) refresh() tea.Cmd {
 		}
 	}
 	switch {
-	case m.tab == tabFind && m.src.Find != nil:
+	case m.tab == tabFind && m.src.Find != nil && m.queryLine != "":
 		return m.loadFind()
-	case m.tab == tabFind:
+	case m.tab == tabWatch && m.src.Watch != nil && m.queryLine != "":
+		return m.watchPoll()
+	case m.tab == tabFind || m.tab == tabWatch:
 		m.setStatus("nothing to refresh here", false)
 		return nil
 	}
@@ -578,6 +1136,10 @@ func (m *model) enter() tea.Cmd {
 		m.push(&screen{kind: screenPR, pr: it.pr})
 	case issueItem:
 		m.push(&screen{kind: screenIssue, issue: it.c, load: loadState{loaded: true}})
+	case watchItem:
+		mark := m.markSeen()
+		m.push(&screen{kind: screenIssue, issue: it.e.c, load: loadState{loaded: true}})
+		return mark
 	case reviewItem:
 		return m.openSelected()
 	}
@@ -596,6 +1158,8 @@ func (m *model) listFor(t tab) *list.Model {
 		return &m.findList
 	case tabReview:
 		return &m.reviewList
+	case tabWatch:
+		return &m.watchList
 	}
 	return nil
 }
@@ -605,6 +1169,7 @@ type tabState int
 
 const (
 	stateUnavailable tabState = iota // the source is nil
+	stateNoQuery                     // the Find tab has no search yet
 	stateLoading
 	stateError
 	stateEmpty
@@ -613,13 +1178,18 @@ const (
 
 func (m *model) stateOf(t tab) tabState {
 	src, ld, l := m.src.Mine != nil, m.load, m.listFor(t)
-	if t == tabFind {
+	switch t {
+	case tabFind:
 		src, ld = m.src.Find != nil, m.findLoad
+	case tabWatch:
+		src, ld = m.src.Watch != nil, m.watchLoad
 	}
 	switch {
-	case !src:
+	case !src || ((t == tabFind || t == tabWatch) && m.src.ParseQuery == nil && m.queryLine == ""):
 		return stateUnavailable
-	case ld.err != nil:
+	case (t == tabFind || t == tabWatch) && m.queryLine == "":
+		return stateNoQuery
+	case ld.err != nil || (t == tabWatch && m.watchErr != nil && !ld.loaded):
 		return stateError
 	case !ld.loaded:
 		return stateLoading
@@ -648,6 +1218,8 @@ func (m *model) selectedURL() (string, bool) {
 		return it.r.URL, true
 	case issueItem:
 		return it.c.URL, true
+	case watchItem:
+		return it.e.c.URL, true
 	}
 	return "", false
 }
@@ -667,6 +1239,8 @@ func (m *model) selectedRepo() (string, bool) {
 		return it.r.Repo, true
 	case issueItem:
 		return it.c.Repo, true
+	case watchItem:
+		return it.e.c.Repo, true
 	}
 	return "", false
 }
@@ -681,8 +1255,9 @@ func (m *model) openSelected() tea.Cmd {
 		m.setStatus("opening links is not available", true)
 		return nil
 	}
+	mark := m.markSeen()
 	open := m.src.OpenURL
-	return func() tea.Msg { return openedMsg{url: url, err: open(url)} }
+	return tea.Batch(mark, func() tea.Msg { return openedMsg{url: url, err: open(url)} })
 }
 
 func (m *model) copySelected() tea.Cmd {
@@ -709,8 +1284,13 @@ func (m *model) layout() {
 		return
 	}
 	m.help.SetWidth(m.width)
+	m.findProgBar.SetWidth(m.progWidth())
+	m.watchProgBar.SetWidth(m.progWidth())
+	if m.prompt != nil {
+		m.prompt.setWidth(m.width)
+	}
 	m.bodyH = max(m.height-headerHeight-strings.Count(m.footer(), "\n")-1, 1)
-	for _, l := range []*list.Model{&m.mineList, &m.findList, &m.reviewList} {
+	for _, l := range []*list.Model{&m.mineList, &m.findList, &m.reviewList, &m.watchList} {
 		l.SetSize(m.width, m.bodyH)
 	}
 	if s := m.top(); s != nil {

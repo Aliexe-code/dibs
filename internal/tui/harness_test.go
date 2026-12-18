@@ -9,6 +9,7 @@ import (
 	"testing"
 	"time"
 
+	"charm.land/bubbles/v2/progress"
 	"charm.land/bubbles/v2/spinner"
 	tea "charm.land/bubbletea/v2"
 	"github.com/charmbracelet/x/ansi"
@@ -95,7 +96,7 @@ func (h *harness) collect(cmd tea.Cmd) []tea.Msg {
 	case tea.QuitMsg:
 		h.quit = true
 		return nil
-	case spinner.TickMsg:
+	case spinner.TickMsg, progress.FrameMsg:
 		return nil
 	}
 	if t := reflect.TypeOf(msg); t.Kind() == reflect.Slice && t.PkgPath() == reflect.TypeOf(tea.QuitMsg{}).PkgPath() {

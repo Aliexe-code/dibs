@@ -18,7 +18,7 @@ import (
 	"github.com/Aliexe-code/dibs/internal/rules"
 )
 
-var findOpts = Options{User: "alice", FindQuery: "org:etcd-io · good first issue"}
+var findOpts = Options{User: "alice", QueryLine: `org:etcd-io --label "good first issue"`}
 
 func TestFindLoadsLazilyOnFirstShow(t *testing.T) {
 	f := &fakes{}
@@ -46,7 +46,7 @@ func TestFindLazyLoadViaTabKeys(t *testing.T) {
 		t.Errorf("tab onto Find: %d calls, want 1", f.numFind())
 	}
 	h = newTestModel(t, f.all(), findOpts)
-	h.press("shift+tab", "shift+tab") // 1 -> 3 -> 2
+	h.press("shift+tab", "shift+tab", "shift+tab") // 1 -> 4 -> 3 -> 2
 	if f.numFind() != 2 {
 		t.Errorf("shift+tab onto Find: %d calls total, want 2", f.numFind())
 	}
@@ -78,7 +78,7 @@ func TestFindLoadingErrorRetryAndEmpty(t *testing.T) {
 		t.Errorf("Find retried without R: %d calls", f.numFind())
 	}
 	h.press("R")
-	h.contains("No free issues found for org:etcd-io · good first issue.", "scanned 7 issues")
+	h.contains(`No free issues found for org:etcd-io --label "good first issue".`, "scanned 7 issues")
 	h.press("R")
 	h.contains("etcd-io/bbolt#1400")
 }
@@ -88,7 +88,7 @@ func TestFindLoadingStateShowsQuery(t *testing.T) {
 	m.Update(tea.WindowSizeMsg{Width: 100, Height: 30})
 	m.Update(keyMsg("2")) // the load command is not run: it stays loading
 	h := &harness{t: t, m: m}
-	h.contains("Searching org:etcd-io · good first issue…")
+	h.contains(`Searching org:etcd-io --label "good first issue"…`)
 }
 
 func TestFindRefreshReloads(t *testing.T) {
@@ -486,7 +486,7 @@ func TestHelpShowsOnlyKeysThatApply(t *testing.T) {
 	// A tab that shows no list lists only the keys that work there.
 	h = newTestModel(t, (&fakes{}).sources())
 	h.press("2")
-	h.contains("1-3 switch tab", "R refresh")
+	h.contains("1-4 switch tab", "R refresh")
 	h.lacks("r rules", "enter", "/ filter")
 }
 
