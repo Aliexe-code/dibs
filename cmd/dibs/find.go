@@ -73,6 +73,18 @@ func (l *labelFlags) Set(v string) error {
 // defaultStaleDays is the default of --stale-days: days of silence after which a claim counts as stale.
 const defaultStaleDays = 21
 
+// addScanFlags registers the scan flags shared by find and watch
+// (--retry-failed, --max-requests); maxRequestsHelp is the command's own help
+// for --max-requests. The returned func gives the find.Options they set, and
+// false when a value is negative.
+func addScanFlags(fs *flag.FlagSet, maxRequestsHelp string) func() (find.Options, bool) {
+	retryFailed := fs.Int("retry-failed", 1, "retries for an issue whose details failed to load, with backoff")
+	maxRequests := fs.Int64("max-requests", 0, maxRequestsHelp)
+	return func() (find.Options, bool) {
+		return find.Options{Retries: *retryFailed, MaxRequests: *maxRequests}, *retryFailed >= 0 && *maxRequests >= 0
+	}
+}
+
 // addQueryFlags registers the flags shared by find and watch (--label,
 // --text, --days, --stale-days, --free-only) and returns a builder that
 // turns the parsed values and the positional scopes into a find.Query.
@@ -105,8 +117,7 @@ func runFind(ctx context.Context, args []string, stdout, stderr io.Writer) error
 	buildQuery := addQueryFlags(fs)
 	limit := fs.Int("limit", 20, "max candidates returned")
 	asJSON := fs.Bool("json", false, "print JSON instead of a table")
-	retryFailed := fs.Int("retry-failed", 1, "retries for an issue whose details failed to load, with backoff")
-	maxRequests := fs.Int64("max-requests", 0, "start no new API requests after N and show a partial result; work in flight may finish (0 = no cap)")
+	scan := addScanFlags(fs, "start no new API requests after N and show a partial result; work in flight may finish (0 = no cap)")
 	fs.Usage = func() { fmt.Fprint(stderr, findHelp); fs.PrintDefaults() }
 
 	scopes, err := parseFlags(fs, args)
@@ -115,14 +126,15 @@ func runFind(ctx context.Context, args []string, stdout, stderr io.Writer) error
 	}
 	q := buildQuery(scopes)
 	q.Limit = *limit
-	if len(scopes) == 0 || q.StaleAfter <= 0 || *retryFailed < 0 || *maxRequests < 0 {
+	opts, scanOK := scan()
+	if len(scopes) == 0 || q.StaleAfter <= 0 || !scanOK {
 		fs.Usage()
 		return errUsage
 	}
 
 	client := newClient()
 	now := time.Now()
-	opts := find.Options{Retries: *retryFailed, MaxRequests: *maxRequests, Sleep: findSleep}
+	opts.Sleep = findSleep
 	showProgress := findIsTerminal(stderr)
 	if showProgress {
 		opts.Progress = func(p find.Progress) { fmt.Fprint(stderr, clearLine+progressLine(p)) }

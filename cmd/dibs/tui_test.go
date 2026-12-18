@@ -262,7 +262,7 @@ func TestTUISourcesCallThroughClientHook(t *testing.T) {
 	mu.Lock()
 	searchesAfterFind := len(searches)
 	mu.Unlock()
-	if again, err := src.RetryFind(ctx, q, res); err != nil || len(again.Candidates) != 1 {
+	if again, err := src.RetryFind(ctx, q, res, func(find.Progress) {}); err != nil || len(again.Candidates) != 1 {
 		t.Errorf("RetryFind = %+v, %v", again, err)
 	}
 	mu.Lock()

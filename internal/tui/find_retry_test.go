@@ -255,3 +255,26 @@ func TestGoldenFindWithFailures(t *testing.T) {
 	h.press("2")
 	golden(t, "find-failed", h.view()+"\n")
 }
+
+// An F retry reports live progress like a full scan.
+func TestRetryShowsProgress(t *testing.T) {
+	f := &fakes{
+		findFn:    func(int) (find.Result, error) { return failedFind(), nil },
+		retryProg: func(progress func(find.Progress)) { progress(find.Progress{Total: 2, Checked: 1}) },
+	}
+	h := newTestModel(t, f.all(), findOpts)
+	h.press("2")
+	var cmd tea.Cmd
+	h.m, cmd = h.m.Update(keyMsg("F"))
+	var prog *findProgressMsg
+	for _, msg := range h.collect(cmd) {
+		if p, ok := msg.(findProgressMsg); ok {
+			prog = &p
+		}
+	}
+	if prog == nil || prog.p.Total != 2 || prog.p.Checked != 1 {
+		t.Fatalf("progress = %+v, want the retry's 1/2", prog)
+	}
+	h.deliver(*prog) // the retry's result is held back: it is still running
+	h.contains("1/2")
+}

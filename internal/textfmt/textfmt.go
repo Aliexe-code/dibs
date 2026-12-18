@@ -70,3 +70,15 @@ func Compact(n int) string {
 	}
 	return fmt.Sprint(n)
 }
+
+// Bytes formats a size in bytes: 512 B, 1.5 KiB, 200.0 MiB.
+func Bytes(n int64) string {
+	switch {
+	case n < 1024:
+		return fmt.Sprintf("%d B", n)
+	case n < 1024*1024:
+		return fmt.Sprintf("%.1f KiB", float64(n)/1024)
+	default:
+		return fmt.Sprintf("%.1f MiB", float64(n)/(1024*1024))
+	}
+}

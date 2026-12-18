@@ -10,6 +10,7 @@ import (
 
 	"github.com/Aliexe-code/dibs/internal/cache"
 	"github.com/Aliexe-code/dibs/internal/doctor"
+	"github.com/Aliexe-code/dibs/internal/textfmt"
 )
 
 const cacheHelp = `Usage: dibs cache <info|clear> [flags]
@@ -97,7 +98,7 @@ func runCacheInfo(args []string, stdout, stderr io.Writer) error {
 
 	}
 	fmt.Fprintf(stdout, "location  %s\nentries   %d\nsize      %s (limit %s)\n",
-		st.Dir, st.Entries, humanSize(st.Bytes), humanSize(s.MaxBytes))
+		st.Dir, st.Entries, textfmt.Bytes(st.Bytes), textfmt.Bytes(s.MaxBytes))
 	return nil
 }
 
@@ -128,17 +129,6 @@ func runCacheClear(args []string, stdout, stderr io.Writer) error {
 	if err != nil {
 		return err
 	}
-	fmt.Fprintf(stdout, "removed %d cache entries (%s)\n", before.Entries-after.Entries, humanSize(before.Bytes-after.Bytes))
+	fmt.Fprintf(stdout, "removed %d cache entries (%s)\n", before.Entries-after.Entries, textfmt.Bytes(before.Bytes-after.Bytes))
 	return nil
-}
-
-func humanSize(n int64) string {
-	switch {
-	case n < 1024:
-		return fmt.Sprintf("%d B", n)
-	case n < 1024*1024:
-		return fmt.Sprintf("%.1f KiB", float64(n)/1024)
-	default:
-		return fmt.Sprintf("%.1f MiB", float64(n)/(1024*1024))
-	}
 }
