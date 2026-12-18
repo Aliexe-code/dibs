@@ -72,10 +72,22 @@ func Run(ctx context.Context, c *github.Client, opts Options, now time.Time) (Re
 	limit = min(limit, maxLimit)
 
 	rep := Report{User: user, Mine: []PR{}, ReviewRequested: []ReviewRequest{}}
-	res, err := c.SearchIssues(ctx, "is:pr is:open author:"+user+" archived:false sort:updated-desc", limit)
+	type reviewResult struct {
+		asked []ReviewRequest
+		notes []string
+		err   error
+	}
+	res, err := gated(ctx, gate, func() (github.SearchResult, error) {
+		return c.SearchIssues(ctx, "is:pr is:open author:"+user+" archived:false sort:updated-desc", limit)
+	})
 	if err != nil {
 		return Report{}, fmt.Errorf("searching your open PRs: %w", err)
 	}
+	reviewsDone := make(chan reviewResult, 1)
+	go func() {
+		asked, notes, err := reviewRequests(ctx, c, user, gate)
+		reviewsDone <- reviewResult{asked: asked, notes: notes, err: err}
+	}()
 	items := res.Items
 	if len(items) > limit {
 		items = items[:limit]
@@ -109,12 +121,12 @@ func Run(ctx context.Context, c *github.Client, opts Options, now time.Time) (Re
 	sortPRs(prs)
 	rep.Mine = prs
 
-	asked, notes, err := reviewRequests(ctx, c, user, gate)
-	if err != nil {
-		return Report{}, err
+	reviewed := <-reviewsDone
+	if reviewed.err != nil {
+		return Report{}, reviewed.err
 	}
-	rep.ReviewRequested = asked
-	rep.Notes = append(rep.Notes, notes...)
+	rep.ReviewRequested = reviewed.asked
+	rep.Notes = append(rep.Notes, reviewed.notes...)
 	return rep, nil
 }
 
