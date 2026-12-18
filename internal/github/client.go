@@ -288,6 +288,25 @@ func (c *Client) get(ctx context.Context, rawURL string, out any) (http.Header, 
 			c.errCount.Add(1)
 			return nil, err
 		}
+		// Uncached successful responses can be decoded directly from the
+		// transport. The cached path still buffers the body because it must
+		// retain the exact bytes for a later conditional request. Avoiding the
+		// intermediate byte slice on the hot uncached path reduces peak memory
+		// and one full JSON copy for large search responses.
+		if cache == nil && resp.StatusCode >= 200 && resp.StatusCode < 300 {
+			if out != nil {
+				if err := json.NewDecoder(resp.Body).Decode(out); err != nil {
+					resp.Body.Close()
+					return nil, fmt.Errorf("github: decoding %s: %w", rawURL, err)
+				}
+			}
+			// Drain any trailing bytes so net/http can reuse the connection.
+			_, _ = io.Copy(io.Discard, resp.Body)
+			if err := resp.Body.Close(); err != nil {
+				return nil, err
+			}
+			return resp.Header, nil
+		}
 		body, err := io.ReadAll(resp.Body)
 		resp.Body.Close()
 		if err != nil {
