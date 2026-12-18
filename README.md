@@ -25,13 +25,66 @@ VERDICT  HAS-OPEN-PR
 
 ## Install
 
+### Quick install
+
+macOS and Linux:
+
+```sh
+curl -fsSL https://raw.githubusercontent.com/Aliexe-code/dibs/main/install.sh | sh
+```
+
+Windows (PowerShell):
+
+```powershell
+irm https://raw.githubusercontent.com/Aliexe-code/dibs/main/install.ps1 | iex
+```
+
+The installer picks the right release binary for your OS and CPU, verifies it against the
+release's `checksums.txt`, and puts it in `~/.local/bin` (macOS and Linux) or
+`%LOCALAPPDATA%\Programs\dibs` (Windows, added to your user `PATH`). If the directory is not on your
+`PATH` it tells you the line to add.
+
+Two environment variables change that:
+
+- `DIBS_VERSION`: the release to install, such as `v0.5.0` (default: the latest).
+- `DIBS_INSTALL_DIR`: where to put the binary.
+
+```sh
+curl -fsSL https://raw.githubusercontent.com/Aliexe-code/dibs/main/install.sh | DIBS_VERSION=v0.5.0 DIBS_INSTALL_DIR=/usr/local/bin sh
+```
+
+Writing to `/usr/local/bin` usually needs `sudo`; put it right before the variables so they reach
+the script: `... | sudo DIBS_INSTALL_DIR=/usr/local/bin sh`. Prefer to read the script
+first? It is short: [install.sh](install.sh) and [install.ps1](install.ps1).
+
+### Other ways
+
+With Go 1.26 or newer:
+
 ```sh
 go install github.com/Aliexe-code/dibs/cmd/dibs@latest
 ```
 
-Or download a prebuilt binary for Linux, macOS or Windows (amd64/arm64) from the
-[releases page](https://github.com/Aliexe-code/dibs/releases), and check it
-against `checksums.txt`.
+Or download an archive for Linux, macOS or Windows (amd64 or arm64) from the
+[releases page](https://github.com/Aliexe-code/dibs/releases), check it against `checksums.txt`
+(`sha256sum -c --ignore-missing checksums.txt`), and put the `dibs` binary somewhere on your `PATH`.
+
+### Get started
+
+1. Sign in with `gh auth login`, or set a token (see [Authentication](#authentication)).
+2. Run `dibs doctor` to check the token, rate limits and terminal.
+3. Run `dibs tui org:<owner> --label "good first issue"` to browse issues.
+
+### Upgrade
+
+Run the installer again, or `go install github.com/Aliexe-code/dibs/cmd/dibs@latest`.
+
+### Uninstall
+
+Delete the binary: `~/.local/bin/dibs` (or the `DIBS_INSTALL_DIR` you chose) on macOS and Linux,
+`%LOCALAPPDATA%\Programs\dibs\dibs.exe` on Windows, `$(go env GOPATH)/bin/dibs` if you used
+`go install`. To remove cached data too, delete `~/.cache/dibs` (Linux), `~/Library/Caches/dibs`
+(macOS) or `%LocalAppData%\dibs` (Windows).
 
 ### Build from source
 
