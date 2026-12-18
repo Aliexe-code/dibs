@@ -44,6 +44,7 @@ type fakes struct {
 	findProg    func(progress func(find.Progress)) // nil: no progress; called inside Find
 	retryCalls  []find.Result                      // the previous result of every RetryFind call
 	retryFn     func(call int, prev find.Result) (find.Result, error)
+	retryProg   func(progress func(find.Progress)) // nil: no progress; called inside RetryFind
 	checkFn     func(call int, ref github.IssueRef) (check.Report, error)
 	rulesFn     func(call int, repo string) (rules.Report, error)
 	healthFn    func(call int, repo string) (health.Report, error)
@@ -67,12 +68,15 @@ func (f *fakes) all() Sources {
 		}
 		return sampleFind(), nil
 	}
-	src.RetryFind = func(_ context.Context, q find.Query, prev find.Result) (find.Result, error) {
+	src.RetryFind = func(_ context.Context, q find.Query, prev find.Result, progress func(find.Progress)) (find.Result, error) {
 		f.mu.Lock()
 		f.retryQuery = append(f.retryQuery, q)
 		f.retryCalls = append(f.retryCalls, prev)
-		call, fn := len(f.retryCalls), f.retryFn
+		call, fn, prog := len(f.retryCalls), f.retryFn, f.retryProg
 		f.mu.Unlock()
+		if prog != nil {
+			prog(progress)
+		}
 		if fn != nil {
 			return fn(call, prev)
 		}

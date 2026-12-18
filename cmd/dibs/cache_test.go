@@ -150,11 +150,3 @@ func TestDoctorCacheStats(t *testing.T) {
 		t.Fatalf("got %+v, %v", got, err)
 	}
 }
-
-func TestHumanSize(t *testing.T) {
-	for n, want := range map[int64]string{0: "0 B", 1023: "1023 B", 1024: "1.0 KiB", 1 << 20: "1.0 MiB", 200 << 20: "200.0 MiB"} {
-		if got := humanSize(n); got != want {
-			t.Errorf("humanSize(%d) = %q, want %q", n, got, want)
-		}
-	}
-}

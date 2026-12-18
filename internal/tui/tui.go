@@ -52,8 +52,9 @@ type Sources struct {
 	// never makes it wait.
 	Find func(ctx context.Context, q find.Query, progress func(find.Progress)) (find.Result, error)
 	// RetryFind re-checks only prev.Failed of a run of q and returns prev with
-	// them merged in. Nil means the F key does nothing.
-	RetryFind func(ctx context.Context, q find.Query, prev find.Result) (find.Result, error)
+	// them merged in, reporting progress like Find. Nil means the F key does
+	// nothing.
+	RetryFind func(ctx context.Context, q find.Query, prev find.Result, progress func(find.Progress)) (find.Result, error)
 	// Check checks one issue. staleAfter is the current search's --stale-days;
 	// 0 means the CLI default.
 	Check  func(ctx context.Context, ref github.IssueRef, staleAfter time.Duration) (check.Report, error)
@@ -511,8 +512,8 @@ func (m *model) retryFailed() tea.Cmd {
 		return nil
 	}
 	retry, q, prev := m.src.RetryFind, m.query, m.findRes
-	return m.startFind(func(ctx context.Context, _ func(find.Progress)) (find.Result, error) {
-		return retry(ctx, q, prev)
+	return m.startFind(func(ctx context.Context, progress func(find.Progress)) (find.Result, error) {
+		return retry(ctx, q, prev, progress)
 	}, true)
 }
 

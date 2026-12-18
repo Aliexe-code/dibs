@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/Aliexe-code/dibs/internal/github"
+	"github.com/Aliexe-code/dibs/internal/textfmt"
 )
 
 // Status is the outcome of one check.
@@ -157,7 +158,7 @@ func Run(ctx context.Context, d Deps) Report {
 	} else if cs, err := d.CacheStats(); err != nil {
 		add("cache", Warn, "cannot read cache: "+err.Error())
 	} else {
-		add("cache", OK, fmt.Sprintf("%s, %d entries, %s", cs.Dir, cs.Entries, humanBytes(cs.Bytes)))
+		add("cache", OK, fmt.Sprintf("%s, %d entries, %s", cs.Dir, cs.Entries, textfmt.Bytes(cs.Bytes)))
 	}
 
 	getenv := d.Getenv
@@ -208,15 +209,4 @@ func resetIn(reset int64, now time.Time) string {
 		s = strings.TrimSuffix(s, "0m") // "2h0m" -> "2h"
 	}
 	return s
-}
-
-func humanBytes(n int64) string {
-	switch {
-	case n < 1024:
-		return fmt.Sprintf("%d B", n)
-	case n < 1024*1024:
-		return fmt.Sprintf("%.1f KiB", float64(n)/1024)
-	default:
-		return fmt.Sprintf("%.1f MiB", float64(n)/(1024*1024))
-	}
 }

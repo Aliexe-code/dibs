@@ -70,8 +70,7 @@ func runWatch(ctx context.Context, args []string, stdout, stderr io.Writer) erro
 	notify := fs.Bool("notify", false, "desktop notification for each new issue")
 	stateFlag := fs.String("state", "", "state file remembering announced issues (default: a file under the user cache dir, per query)")
 	asJSON := fs.Bool("json", false, "print one JSON object per new issue (NDJSON)")
-	retryFailed := fs.Int("retry-failed", 1, "retries for an issue whose details failed to load, with backoff")
-	maxRequests := fs.Int64("max-requests", 0, "per poll, start no new API requests after N; work in flight may finish (0 = no cap)")
+	scan := addScanFlags(fs, "per poll, start no new API requests after N; work in flight may finish (0 = no cap)")
 	verbose := fs.Bool("verbose", false, "after each poll, print its summary, request count and failed issues to stderr")
 	fs.Usage = func() { fmt.Fprint(stderr, watchHelp); fs.PrintDefaults() }
 
@@ -80,7 +79,8 @@ func runWatch(ctx context.Context, args []string, stdout, stderr io.Writer) erro
 		return err
 	}
 	q := buildQuery(scopes)
-	if len(scopes) == 0 || q.StaleAfter <= 0 || *interval < time.Minute || *retryFailed < 0 || *maxRequests < 0 {
+	findOpts, scanOK := scan()
+	if len(scopes) == 0 || q.StaleAfter <= 0 || *interval < time.Minute || !scanOK {
 		fs.Usage()
 		return errUsage
 	}
@@ -120,12 +120,13 @@ func runWatch(ctx context.Context, args []string, stdout, stderr io.Writer) erro
 		}
 	}
 
+	findOpts.Sleep = findSleep
 	opts := watch.Options{
 		Interval:         *interval,
 		Polls:            polls,
 		StatePath:        statePath,
 		AnnounceExisting: *all,
-		Find:             find.Options{Retries: *retryFailed, MaxRequests: *maxRequests, Sleep: findSleep},
+		Find:             findOpts,
 	}
 	client := newClient()
 	if *verbose {

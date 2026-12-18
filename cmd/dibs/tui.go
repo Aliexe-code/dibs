@@ -171,8 +171,8 @@ func tuiSources(user string, limit int, staleAfter time.Duration, maxRequests in
 		Find: func(ctx context.Context, q find.Query, progress func(find.Progress)) (find.Result, error) {
 			return find.Run(ctx, client, q, time.Now(), find.Options{Progress: progress, Retries: 1, MaxRequests: maxRequests})
 		},
-		RetryFind: func(ctx context.Context, q find.Query, prev find.Result) (find.Result, error) {
-			return find.Retry(ctx, client, prev, q, time.Now(), find.Options{Retries: 1, MaxRequests: maxRequests})
+		RetryFind: func(ctx context.Context, q find.Query, prev find.Result, progress func(find.Progress)) (find.Result, error) {
+			return find.Retry(ctx, client, prev, q, time.Now(), find.Options{Progress: progress, Retries: 1, MaxRequests: maxRequests})
 		},
 		Check: func(ctx context.Context, ref github.IssueRef, stale time.Duration) (check.Report, error) {
 			if stale == 0 {

@@ -327,7 +327,8 @@ It needs a real terminal (stdin and stdout); otherwise it prints
    the full `dibs check` report of an issue (verdict and advice, labels, claims, linked PRs,
    the last comments); `c` re-checks it. While it loads, the tab shows "Checking 37/120…". If
    some issues could not be fetched, the footer says "N failed, press F to retry them"; `F`
-   re-fetches only those issues and merges them into the list.
+   re-fetches only those issues and merges them into the list, showing its own progress count
+   while it runs.
 3. **Review requests**: PRs waiting for your review. `enter` opens the link.
 4. **Watch**: newly free issues for the current Find search. It polls every
    `--watch-interval` (minimum one minute); `R` polls immediately. The first poll
