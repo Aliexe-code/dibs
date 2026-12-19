@@ -106,6 +106,7 @@ type Issue struct {
 	Number            int       `json:"number"`
 	Title             string    `json:"title"`
 	State             string    `json:"state"` // "open" or "closed"
+	Body              string    `json:"body"`
 	HTMLURL           string    `json:"html_url"`
 	User              User      `json:"user"`
 	Assignees         []User    `json:"assignees"`

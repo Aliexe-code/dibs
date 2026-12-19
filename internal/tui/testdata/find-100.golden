@@ -1,10 +1,10 @@
  dibs · alice · org:etcd-io --label "good first issue"
   1 My PRs · 2 Find · 3 Review requests · 4 Watch
 
-  ISSUE                        OPENED  ACTIVE  LABELS                TITLE
-▸ etcd-io/bbolt#1400              21d      1d  good first issue +1   db: Open accepts a file trunca…
-  etcd-io/etcd#19001              33d     13d  good first issue +1   server: lease renewal can race…
-  kubernetes/kubernetes#99999    166d    146d  good first issue +1   kubelet: stop leaking a gorout…
+  ISSUE                        TITLE                            LABELS                OPENED  ACTIVE
+▸ etcd-io/bbolt#1400           db: Open accepts a file trunca…  good first issue +1      21d      1d
+  etcd-io/etcd#19001           server: lease renewal can race…  good first issue +1      33d     13d
+  kubernetes/kubernetes#99999  kubelet: stop leaking a gorout…  good first issue +1     166d    146d
 
 
 
@@ -24,7 +24,7 @@
 
 
 
-
-
+  etcd-io/bbolt#1400  db: Open accepts a file truncated below meta.Pgid, then faults on the first
+  page access
  scanned 42 issues · kept 3 · dropped: HAS-OPEN-PR 20, CLAIMED 15, TRACKING 3 · errors 1
-s search • enter details • o open • g go to • r rules • / filter • R refresh • ? help • q quit …
+s search • enter details • o open • g go to • r rules • / filter • R refresh • ? help • q quit

@@ -18,13 +18,13 @@
   Linked PRs (1)
     #1401 closed @alice, 20d ago: db: reject truncated files
 
+  Description
+    What happened?
+
+    Opening a truncated file crashes.
+
+      unexpected fault address
+
   Recent comments
-    2026-11-07 @alice: I'll take this one.
-    2026-11-08 @maintainer: Sure, go ahead. Please add a test.
-    2026-11-17 @alice: Sorry, I no longer have time for this.
-
-
-
-
-
-g go to • esc back • c recheck • o open • y copy • r rules • h health • ↑/↓ scroll • ? help • q quit
+ 0% · ↑/↓ scroll
+esc/q back • ↑/↓ scroll • c recheck • o open • y copy • g go to • r rules • h health • ? help

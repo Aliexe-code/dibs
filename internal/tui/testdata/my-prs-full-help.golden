@@ -22,9 +22,9 @@
 
 
 
-
+  etcd-io/bbolt#1366  db: reject a file truncated below the meta high-water mark
 
 
 ↑/↓   move       1-4       switch tab      o open      r rules     R refresh
 enter details    tab       next tab        y copy      h health    ? help
-esc   back       shift+tab previous tab    / filter                q quit
+esc   back       shift+tab previous tab    / filter    g go to     q quit

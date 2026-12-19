@@ -112,7 +112,7 @@ const (
 const (
 	labelsCol    = 20
 	longLabelCol = 28
-	wideTitleCol = 40
+	wideTitleCol = 60
 	findTitleCol = 28
 	minFindTitle = 24
 )
@@ -123,7 +123,9 @@ const (
 type rowDelegate struct {
 	th      *theme
 	now     func() time.Time
-	repoW   int  // widest "repo#n" in the list, capped at maxRepoCol
+	repoW   int  // widest reference ("repo#n") in the list, capped at maxRepoCol
+	oneRepo bool // every issue is in the same repo, so rows show only "#n"
+	titleW  int  // widest title of a Find row, its claim note included
 	reasonW int  // widest reason in the list
 	byW     int  // widest "@author" in the list, capped at maxByCol
 	ageW    int  // widest age of a PR
@@ -142,7 +144,7 @@ type rowDelegate struct {
 
 // newRowDelegate measures the items once so every row lines up.
 func newRowDelegate(th *theme, now func() time.Time, items []list.Item) *rowDelegate {
-	d := &rowDelegate{th: th, now: now}
+	d := &rowDelegate{th: th, now: now, oneRepo: oneRepo(items)}
 	for _, it := range items {
 		switch v := it.(type) {
 		case prItem:
@@ -153,7 +155,12 @@ func newRowDelegate(th *theme, now func() time.Time, items []list.Item) *rowDele
 				d.ageW = max(d.ageW, len(textfmt.Age(now(), v.pr.Status.Since)))
 			}
 		case issueItem:
-			d.repoW = max(d.repoW, ansi.StringWidth(ref(v.c.Repo, v.c.Number)))
+			d.repoW = max(d.repoW, ansi.StringWidth(d.issueRef(v.c)))
+			w := ansi.StringWidth(textfmt.OneLine(v.c.Title))
+			if note := claimNote(v.c, now()); note != "" {
+				w += colGap + ansi.StringWidth(note)
+			}
+			d.titleW = max(d.titleW, w)
 			d.issAgeW = max(d.issAgeW, len(textfmt.Age(now(), v.c.LastActivity)))
 			d.openW = max(d.openW, len(openedAge(now(), v.c)))
 			d.anyNew = d.anyNew || find.IsNew(v.c, now())
@@ -165,7 +172,7 @@ func newRowDelegate(th *theme, now func() time.Time, items []list.Item) *rowDele
 				}
 			}
 		case watchItem:
-			d.repoW = max(d.repoW, ansi.StringWidth(ref(v.e.c.Repo, v.e.c.Number)))
+			d.repoW = max(d.repoW, ansi.StringWidth(d.issueRef(v.e.c)))
 			d.verdW = max(d.verdW, len(v.e.c.Verdict))
 			d.foundW = max(d.foundW, ansi.StringWidth(foundTime(now(), v.e.found)))
 			d.hasNew = d.hasNew || v.e.unseen
@@ -180,6 +187,34 @@ func newRowDelegate(th *theme, now func() time.Time, items []list.Item) *rowDele
 	d.labelsW = min(d.labelsW, labels.MaxWidth)
 	d.labelW = min(d.labelW, longLabelCol)
 	return d
+}
+
+// oneRepo reports whether all items are issues of a single repository.
+func oneRepo(items []list.Item) bool {
+	first := ""
+	for _, it := range items {
+		var repo string
+		switch v := it.(type) {
+		case issueItem:
+			repo = v.c.Repo
+		case watchItem:
+			repo = v.e.c.Repo
+		}
+		if repo == "" || (first != "" && repo != first) {
+			return false
+		}
+		first = repo
+	}
+	return first != ""
+}
+
+// issueRef is the ISSUE cell. The repo is left out when every row would repeat
+// it: the preview under the list names it.
+func (d *rowDelegate) issueRef(c check.Report) string {
+	if d.oneRepo {
+		return fmt.Sprintf("#%d", c.Number)
+	}
+	return ref(c.Repo, c.Number)
 }
 
 func (d *rowDelegate) Height() int                         { return 1 }
@@ -197,6 +232,7 @@ type column struct {
 	title bool // takes the width that is left over
 	keep  int  // the title width below which the column is hidden (0: minTitleCol)
 	grow  int  // widens up to this while the title keeps wideTitleCol
+	max   int  // the title gets no wider than this (0: no limit)
 }
 
 // newColumn sizes a column to fit both its widest cell and its header.
@@ -251,6 +287,9 @@ func layout(cols []column, width int) []column {
 		cols[ti].w = 0
 		if r := titleRoom(); r >= minTitleCol {
 			cols[ti].w = r
+			if c := cols[ti]; c.max > 0 {
+				cols[ti].w = min(r, max(c.max, len(c.head)))
+			}
 		}
 	}
 	for i := len(cols) - 1; i >= 0; i-- {
@@ -344,13 +383,13 @@ func (d *rowDelegate) columns(item list.Item, width int) []column {
 		active.right, active.drop, active.keep = true, 2, findTitleCol
 		cmts := newColumn("COMMENTS", d.cmtW)
 		cmts.right, cmts.drop, cmts.keep = true, 3, findTitleCol
-		cols = []column{repo, opened, active, cmts}
+		cols = []column{repo, {head: "TITLE", title: true, max: d.titleW}}
 		if d.labelsW > 0 {
 			lab := newColumn("LABELS", min(d.labelsW, max(d.labelW, labelsCol)))
 			lab.drop, lab.keep, lab.grow = 1, minFindTitle, d.labelsW
 			cols = append(cols, lab)
 		}
-		cols = append(cols, column{head: "TITLE", title: true})
+		cols = append(cols, opened, active, cmts)
 	case watchItem:
 		repo := newColumn("ISSUE", d.repoW)
 		repo.min = minRepoCol
@@ -421,15 +460,17 @@ func (d *rowDelegate) Render(w io.Writer, m list.Model, index int, item list.Ite
 	case issueItem:
 		c := v.c
 		cells = []cell{
-			text(ref(c.Repo, c.Number), th.repo),
-			d.openedCell(c, now),
-			text(textfmt.Age(now, c.LastActivity), th.muted),
-			text(fmt.Sprint(c.Comments), commentStyle(c.Comments, th)),
+			text(d.issueRef(c), th.repo),
+			hinted(textfmt.OneLine(c.Title), claimNote(c, now), titleStyle, th.muted),
 		}
 		if d.labelsW > 0 {
 			cells = append(cells, labelsCell(c.Labels, th))
 		}
-		cells = append(cells, hinted(textfmt.OneLine(c.Title), claimNote(c, now), titleStyle, th.muted))
+		cells = append(cells,
+			d.openedCell(c, now),
+			text(textfmt.Age(now, c.LastActivity), th.muted),
+			text(fmt.Sprint(c.Comments), commentStyle(c.Comments, th)),
+		)
 
 	case watchItem:
 		e := v.e
@@ -442,7 +483,7 @@ func (d *rowDelegate) Render(w io.Writer, m list.Model, index int, item list.Ite
 		}
 		cells = append(cells,
 			text(string(e.c.Verdict), verdictStyle(e.c.Verdict, th)),
-			text(ref(e.c.Repo, e.c.Number), th.repo),
+			text(d.issueRef(e.c), th.repo),
 			text(foundTime(now, e.found), th.muted),
 			title(e.c.Title),
 		)

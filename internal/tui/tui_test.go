@@ -393,7 +393,7 @@ func TestHelpToggles(t *testing.T) {
 	h.press("?")
 	h.lacks("next tab")
 	h.press("enter")
-	h.contains("esc back")
+	h.contains("esc/q back")
 	h.lacks("enter details")
 }
 
@@ -575,10 +575,11 @@ func TestReasonOutranksTitle(t *testing.T) {
 	// Too narrow for a 12-cell title: the title goes first, every reason stays whole.
 	h.resize(100, 30)
 	h.contains(reasons...)
-	h.lacks("db: reject", "…")
+	h.lacks("TITLE", "…")
+	h.contains("  db: reject a file truncated") // the preview still has it
 	// Only when even that does not fit is a reason truncated.
 	h.resize(72, 20)
-	h.lacks("db: reject")
+	h.lacks("TITLE")
 	h.contains("…")
 }
 

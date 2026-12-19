@@ -111,9 +111,10 @@ func TestFindFilter(t *testing.T) {
 
 func TestIssueDetailShowsTheCheckReport(t *testing.T) {
 	h := newTestModel(t, (&fakes{}).all(), findOpts)
+	h.resize(100, 45)
 	h.press("2", "enter")
 	h.contains(
-		"Find › etcd-io/bbolt#1400",
+		"Find › etcd-io/bbolt#1400", "Description", "Opening a truncated file crashes.",
 		"https://github.com/etcd-io/bbolt/issues/1400",
 		"FREE", "Reproduce it, then comment with the root cause",
 		"good first issue, help wanted", "@maintainer",
@@ -121,7 +122,7 @@ func TestIssueDetailShowsTheCheckReport(t *testing.T) {
 		"Linked PRs (1)", "#1401 closed @alice",
 		"Recent comments", "@alice: I'll take this one.", "@maintainer: Sure, go ahead. Please add a test.", "@alice: Sorry, I no longer have time",
 	)
-	h.contains("c recheck", "esc back")
+	h.contains("c recheck", "esc/q back")
 	h.press("esc")
 	h.contains("etcd-io/bbolt#1400", "OPENED")
 }
@@ -492,7 +493,7 @@ func TestHelpShowsOnlyKeysThatApply(t *testing.T) {
 	h.contains("r rules")
 	h.lacks("h health", "c recheck")
 	h.press("?")
-	h.contains("next tab", "↑/↓ scroll")
+	h.contains("next tab", "scroll", "go to")
 	h.press("3")
 	h.contains("enter open") // the review list: enter opens the link
 	h.lacks("enter details")

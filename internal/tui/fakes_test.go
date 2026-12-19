@@ -288,6 +288,7 @@ func sampleFind() find.Result {
 	first.LinkedPRs = []check.LinkedPR{
 		{Number: 1401, Title: "db: reject truncated files", State: "closed", Author: "alice", Updated: fixedNow.Add(-20 * 24 * time.Hour)},
 	}
+	first.Body = "### What happened?\n\nOpening a truncated file crashes.\n\n```\nunexpected fault address\n```"
 	first.RecentComments = []github.Comment{
 		{User: github.User{Login: "alice"}, Body: "I'll take this one.", CreatedAt: fixedNow.Add(-40 * 24 * time.Hour)},
 		{User: github.User{Login: "maintainer"}, Body: "Sure, go ahead.\n\nPlease add a test.", CreatedAt: fixedNow.Add(-39 * 24 * time.Hour)},

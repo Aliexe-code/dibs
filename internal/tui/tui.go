@@ -94,7 +94,10 @@ type Options struct {
 	// find". Empty means: the default saved search, else the most recent one,
 	// else the Find tab opens the search prompt.
 	QueryLine string
-	NoToken   bool // show the first-run anonymous-rate-limit banner
+	// StartOnFind opens the Find tab and runs the search at once, for a search
+	// the user asked for; otherwise the TUI opens on My PRs.
+	StartOnFind bool
+	NoToken     bool // show the first-run anonymous-rate-limit banner
 	// WatchInterval is the time between Watch polls. 0 means 10m; anything
 	// below a minute is raised to a minute.
 	WatchInterval time.Duration
@@ -338,6 +341,9 @@ func (m *model) startup() {
 			m.cfg = cfg
 		}
 	}
+	if m.opts.StartOnFind {
+		m.tab = tabFind
+	}
 	line := strings.TrimSpace(m.opts.QueryLine)
 	if line == "" {
 		line, _ = m.cfg.Startup()
@@ -425,10 +431,14 @@ func (m *model) applyTheme(dark bool) {
 	}
 }
 
-// Init loads My PRs, starts the Watch poll when there is a search, and asks
-// the terminal for its background colour.
+// Init loads My PRs, runs the search when it starts on Find, starts the Watch
+// poll when there is a search, and asks the terminal for its background colour.
 func (m *model) Init() tea.Cmd {
-	return tea.Batch(m.loadMine(), m.ensureWatch(), tea.RequestBackgroundColor)
+	search := m.ensureWatch
+	if m.opts.StartOnFind {
+		search = m.ensureFind // runs the search and starts the watch for it
+	}
+	return tea.Batch(m.loadMine(), search(), tea.RequestBackgroundColor)
 }
 
 // busy reports whether any load is in flight, i.e. whether the spinner must spin.
@@ -1386,7 +1396,7 @@ func (m *model) layout() {
 	}
 	m.bodyH = max(m.height-headerHeight-strings.Count(m.footer(), "\n")-1, 1)
 	for _, l := range []*list.Model{&m.mineList, &m.findList, &m.reviewList, &m.watchList} {
-		l.SetSize(m.width, max(m.bodyH-1, 1)) // one line for the column header
+		l.SetSize(m.width, max(m.bodyH-1-m.previewHeight(), 1)) // one line for the column header
 	}
 	if s := m.top(); s != nil {
 		s.vp.SetWidth(m.width)
