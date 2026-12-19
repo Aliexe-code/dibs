@@ -168,6 +168,7 @@ func TestRunFindTableOutput(t *testing.T) {
 		},
 	}
 	fake.items[0].Comments = 28 // total count from search, not the 3 recent comments
+	fake.items[0].Labels = []github.Label{{Name: "sig/node"}, {Name: "area/storage"}, {Name: "kind/bug"}, {Name: "good-first-issue"}}
 	fake.items[1].Assignees = []github.User{{Login: "bob", Type: "User"}}
 	fake.use(t)
 	var out, errOut bytes.Buffer
@@ -179,7 +180,7 @@ func TestRunFindTableOutput(t *testing.T) {
 		t.Errorf("COMMENTS for o/r#1 should be the total 28, got line %q", line)
 	}
 	for _, want := range []string{
-		"VERDICT", "ISSUE", "OPENED", "ACTIVE", "COMMENTS", "TITLE",
+		"VERDICT", "ISSUE", "OPENED", "ACTIVE", "COMMENTS", "LABELS", "TITLE",
 		"FREE", "o/r#1", "Panic in Open", "3d ago",
 		"  https://github.com/o/r/issues/1\n",
 		"o/r#3", "Claimed in a comment",
@@ -190,8 +191,14 @@ func TestRunFindTableOutput(t *testing.T) {
 			t.Errorf("output missing %q:\n%s", want, s)
 		}
 	}
-	if got := strings.Fields(strings.SplitN(s, "\n", 2)[0]); strings.Join(got, " ") != "VERDICT ISSUE OPENED ACTIVE COMMENTS TITLE" {
-		t.Errorf("header = %q, want VERDICT ISSUE OPENED ACTIVE COMMENTS TITLE", got)
+	if got := strings.Fields(strings.SplitN(s, "\n", 2)[0]); strings.Join(got, " ") != "VERDICT ISSUE OPENED ACTIVE COMMENTS LABELS TITLE" {
+		t.Errorf("header = %q, want VERDICT ISSUE OPENED ACTIVE COMMENTS LABELS TITLE", got)
+	}
+	if line := lineContaining(s, "o/r#1"); !strings.Contains(line, "  good-first-issue, kind/bug +2  Panic in Open") {
+		t.Errorf("LABELS should list the useful labels first and count the rest, got line %q", line)
+	}
+	if line := lineContaining(s, "o/r#3"); !strings.Contains(line, "  -  ") {
+		t.Errorf("an issue without labels should show -, got line %q", line)
 	}
 	if line := lineContaining(s, "o/r#1"); !strings.Contains(line, "3d ago new") {
 		t.Errorf("o/r#1 was opened 3 days ago and should be marked new, got line %q", line)
@@ -211,6 +218,7 @@ func TestRunFindJSONOutput(t *testing.T) {
 	fake := &fakeFindGitHub{
 		items: []github.Issue{cliIssue("o/r", 1, "Panic in Open", 72*time.Hour)},
 	}
+	fake.items[0].Labels = []github.Label{{Name: "sig/node"}, {Name: "bug"}}
 	fake.use(t)
 	var out, errOut bytes.Buffer
 	args := []string{"find", "--json", "--label", "help wanted", "--label", "good first issue", "o/r"}
@@ -223,6 +231,9 @@ func TestRunFindJSONOutput(t *testing.T) {
 	}
 	if len(res.Candidates) != 1 || res.Candidates[0].Verdict != check.Free || res.Candidates[0].Repo != "o/r" || res.Candidates[0].Number != 1 {
 		t.Errorf("Candidates = %+v, want FREE o/r#1", res.Candidates)
+	}
+	if got := res.Candidates[0].Labels; len(got) != 2 || got[0] != "sig/node" || got[1] != "bug" {
+		t.Errorf("JSON labels = %q, want them all in GitHub's order", got)
 	}
 	if res.Scanned != 1 || res.Errors != 0 {
 		t.Errorf("Scanned/Errors = %d/%d, want 1/0", res.Scanned, res.Errors)
