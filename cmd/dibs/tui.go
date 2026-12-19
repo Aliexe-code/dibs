@@ -124,6 +124,7 @@ func runTUI(ctx context.Context, args []string, stdout, stderr io.Writer) error 
 			return err
 		}
 	}
+	opts.StartOnFind = opts.QueryLine != ""
 	if !tuiIsInteractive(stdout) {
 		fmt.Fprintln(stderr, "dibs tui needs an interactive terminal")
 		return errReported

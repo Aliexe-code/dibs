@@ -60,6 +60,10 @@ type Report struct {
 	Notes           []string        `json:"notes,omitempty"`
 }
 
+// SummaryNote is the note of a report made with Options.Summary: its statuses
+// come from less history than a full look at each PR.
+const SummaryNote = "open a PR to check its full history"
+
 // Run lists the user's open PRs, classifies each one, and lists the PRs
 // where the user's review was requested. It only fetches; Classify decides.
 func Run(ctx context.Context, c *github.Client, opts Options, now time.Time) (Report, error) {
@@ -99,7 +103,7 @@ func Run(ctx context.Context, c *github.Client, opts Options, now time.Time) (Re
 		rep.Notes = append(rep.Notes, fmt.Sprintf("showing %d of %d open PRs", limit, res.TotalCount))
 	}
 	if opts.Summary {
-		rep.Notes = append(rep.Notes, "fast summary: activity history is deferred")
+		rep.Notes = append(rep.Notes, SummaryNote)
 	}
 
 	prs := make([]PR, len(items))

@@ -76,7 +76,7 @@ func TestTUIWithoutScopesWiresEverything(t *testing.T) {
 	if err := run(context.Background(), []string{"tui", "--user", "alice"}, &out, &errOut); err != nil {
 		t.Fatal(err)
 	}
-	if opts.User != "alice" || opts.QueryLine != "" {
+	if opts.User != "alice" || opts.QueryLine != "" || opts.StartOnFind {
 		t.Errorf("opts = %+v", *opts)
 	}
 	if src.Mine == nil || src.Find == nil || src.RetryFind == nil || src.Check == nil || src.Rules == nil || src.Health == nil ||
@@ -101,6 +101,9 @@ func TestTUIScopesAndFindFlags(t *testing.T) {
 		t.Errorf("QueryLine %q parsed to %+v", opts.QueryLine, q)
 	}
 	want := `org:etcd-io prometheus/prometheus --label "good first issue" --label "help wanted" --text lease --days 14` // --free-only is a no-op and is dropped
+	if !opts.StartOnFind {
+		t.Error("a search on the command line should open the Find tab")
+	}
 	if opts.QueryLine != want {
 		t.Errorf("QueryLine = %q, want %q", opts.QueryLine, want)
 	}
@@ -131,7 +134,7 @@ func TestTUISearchRunsASavedSearch(t *testing.T) {
 	if err := run(context.Background(), []string{"tui", "--search", "prom"}, &out, &errOut); err != nil {
 		t.Fatal(err)
 	}
-	if opts.QueryLine != "prometheus/prometheus" {
+	if opts.QueryLine != "prometheus/prometheus" || !opts.StartOnFind {
 		t.Errorf("QueryLine = %q", opts.QueryLine)
 	}
 }

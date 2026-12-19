@@ -1,12 +1,12 @@
  dibs · alice · org:etcd-io --label "good first issue"
   1 My PRs · 2 Find · 3 Review requests · 4 Watch
 
-  ISSUE                          OPENED  ACTIVE  COMMENTS  LABELS                      TITLE
-▸ etcd-io/bbolt#1402           new   5h      5h         0  good first issue, docs      db: document the freelist sync option
-  etcd-io/etcd#19001           new   3d      1d         4  bug                         server: lease renewal can race wit…  claim comment 2d
-  etcd-io/raft#88              new   6d      3d         2  help wanted                 tracker: add a progress test
-  etcd-io/bbolt#1300                20d      9d         1  help wanted                 cmd: print page stats as JSON
-  kubernetes/kubernetes#99999      146d      2d        12  good first issue, sig/node  kubelet: stop leaking a goroutine in the pod worker
+  ISSUE                        TITLE                                                        LABELS                  OPENED  ACTIVE  COMMENTS
+▸ etcd-io/bbolt#1402           db: document the freelist sync option                        good first issue +1   new   5h      5h         0
+  etcd-io/etcd#19001           server: lease renewal can race with revo…  claim comment 2d  bug                   new   3d      1d         4
+  etcd-io/raft#88              tracker: add a progress test                                 help wanted           new   6d      3d         2
+  etcd-io/bbolt#1300           cmd: print page stats as JSON                                help wanted                20d      9d         1
+  kubernetes/kubernetes#99999  kubelet: stop leaking a goroutine in the pod worker          good first issue +1       146d      2d        12
 
 
 
@@ -14,7 +14,7 @@
 
 
 
-
+  etcd-io/bbolt#1402  db: document the freelist sync option
 
  scanned 30 issues · kept 5 · dropped: CLAIMED 25 · errors 0
 s search • enter details • o open • g go to • r rules • / filter • R refresh • ? help • q quit • y copy

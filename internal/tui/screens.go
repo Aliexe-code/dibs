@@ -4,7 +4,9 @@ package tui
 
 import (
 	"fmt"
+	"regexp"
 	"strings"
+	"unicode"
 
 	"charm.land/bubbles/v2/viewport"
 	tea "charm.land/bubbletea/v2"
@@ -13,6 +15,7 @@ import (
 	"github.com/Aliexe-code/dibs/internal/check"
 	"github.com/Aliexe-code/dibs/internal/github"
 	"github.com/Aliexe-code/dibs/internal/health"
+	"github.com/Aliexe-code/dibs/internal/labels"
 	"github.com/Aliexe-code/dibs/internal/mine"
 	"github.com/Aliexe-code/dibs/internal/rules"
 	"github.com/Aliexe-code/dibs/internal/textfmt"
@@ -309,13 +312,13 @@ func (m *model) issueScreenLines(s *screen, inner int) []string {
 // and the last comments.
 func (m *model) issueLines(r check.Report, inner int) []string {
 	now := m.src.Now()
-	labels := m.th.muted.Render("-")
+	labelText := m.th.muted.Render("-")
 	if len(r.Labels) > 0 {
 		styled := make([]string, len(r.Labels))
 		for i, l := range r.Labels {
-			styled[i] = m.th.repo.Render(l)
+			styled[i] = m.th.labelStyle(labels.KindOf(l)).Render(l)
 		}
-		labels = strings.Join(styled, m.th.muted.Render(", "))
+		labelText = strings.Join(styled, m.th.muted.Render(", "))
 	}
 	lines := []string{
 		lipgloss.NewStyle().Bold(true).Width(inner).Render(textfmt.OneLine(r.Title)),
@@ -323,15 +326,20 @@ func (m *model) issueLines(r check.Report, inner int) []string {
 		m.hang("URL", m.th.repo.Underline(true).Render(r.URL), inner),
 		m.hang("Verdict", verdictStyle(r.Verdict, &m.th).Render(string(r.Verdict)), inner),
 		m.hang("Advice", r.Advice, inner),
-		m.hang("Labels", labels, inner),
+		m.hang("Labels", labelText, inner),
 		m.hang("Author", m.th.repo.Render("@"+r.Author), inner),
 		m.hang("Created", fmt.Sprintf("%s (%s)", r.Created.Format("2006-01-02"), textfmt.Ago(now, r.Created)), inner),
 		m.hang("Last active", textfmt.Ago(now, r.LastActivity), inner),
-		"",
-		m.heading(fmt.Sprintf("Claims (%d)", len(r.Claims))),
 	}
+	// Empty sections take one line each, so the description stays in sight.
 	if len(r.Claims) == 0 {
-		lines = append(lines, m.th.muted.Render("  none"))
+		lines = append(lines, m.hang("Claims", m.th.muted.Render("none"), inner))
+	}
+	if len(r.LinkedPRs) == 0 {
+		lines = append(lines, m.hang("Linked PRs", m.th.muted.Render("none"), inner))
+	}
+	if len(r.Claims) > 0 {
+		lines = append(lines, "", m.heading(fmt.Sprintf("Claims (%d)", len(r.Claims))))
 	}
 	for _, c := range r.Claims {
 		s := fmt.Sprintf("%s via %s, since %s, last active %s", m.th.repo.Render("@"+c.User), c.Via, c.Since.Format("2006-01-02"), textfmt.Ago(now, c.LastActivity))
@@ -354,9 +362,8 @@ func (m *model) issueLines(r check.Report, inner int) []string {
 			lines = append(lines, m.indented(s, inner))
 		}
 	}
-	lines = append(lines, "", m.heading(fmt.Sprintf("Linked PRs (%d)", len(r.LinkedPRs))))
-	if len(r.LinkedPRs) == 0 {
-		lines = append(lines, m.th.muted.Render("  none"))
+	if len(r.LinkedPRs) > 0 {
+		lines = append(lines, "", m.heading(fmt.Sprintf("Linked PRs (%d)", len(r.LinkedPRs))))
 	}
 	for _, pr := range r.LinkedPRs {
 		stStyle := m.th.muted
@@ -374,11 +381,13 @@ func (m *model) issueLines(r check.Report, inner int) []string {
 			textfmt.OneLine(pr.Title))
 		lines = append(lines, m.indented(s, inner))
 	}
+	lines = append(lines, "", m.heading("Description"))
+	lines = append(lines, m.descriptionLines(r.Body, inner)...)
 	if len(r.RecentComments) > 0 {
 		lines = append(lines, "", m.heading("Recent comments"))
 	}
 	for _, c := range r.RecentComments {
-		body := textfmt.OneLine(c.Body)
+		body := textfmt.OneLine(plainBody(c.Body))
 		if rs := []rune(body); len(rs) > maxCommentRunes {
 			body = string(rs[:maxCommentRunes-1]) + "…"
 		}
@@ -389,6 +398,71 @@ func (m *model) issueLines(r check.Report, inner int) []string {
 }
 
 const maxCommentRunes = 300
+
+// maxBodyLines is how much of a description the detail view shows, so a long
+// log does not bury the comments.
+const maxBodyLines = 40
+
+var (
+	htmlComment = regexp.MustCompile(`(?s)<!--.*?-->`) // issue template hints
+	foldTag     = regexp.MustCompile(`(?i)</?(?:details|summary)[^>]*>`)
+	mdHeading   = regexp.MustCompile(`^#{1,6}\s+(.+)$`)
+)
+
+// plainBody drops what GitHub does not show either (HTML comments, fold tags)
+// and every control character, so a body cannot drive the terminal.
+func plainBody(s string) string {
+	s = foldTag.ReplaceAllString(htmlComment.ReplaceAllString(s, ""), "")
+	s = strings.ReplaceAll(strings.ReplaceAll(s, "\r\n", "\n"), "\t", "    ")
+	return strings.Map(func(r rune) rune {
+		if r != '\n' && unicode.IsControl(r) {
+			return -1
+		}
+		return r
+	}, s)
+}
+
+// descriptionLines is the start of an issue's description: Markdown kept as
+// text, with headings in bold and code blocks muted and indented.
+func (m *model) descriptionLines(body string, inner int) []string {
+	var out []string
+	code, blank := false, true // blank: the last line was empty, so skip another
+	for _, line := range strings.Split(plainBody(body), "\n") {
+		line = strings.TrimRight(line, " ")
+		if strings.HasPrefix(strings.TrimSpace(line), "```") {
+			code = !code
+			continue
+		}
+		if line == "" {
+			if !blank {
+				out = append(out, "")
+			}
+			blank = true
+			continue
+		}
+		blank = false
+		switch h := mdHeading.FindStringSubmatch(line); {
+		case code:
+			line = m.indented(m.th.muted.Render(line), inner-2)
+			line = "  " + strings.ReplaceAll(line, "\n", "\n  ")
+		case h != nil:
+			line = m.indented(lipgloss.NewStyle().Bold(true).Render(h[1]), inner)
+		default:
+			line = m.indented(line, inner)
+		}
+		out = append(out, strings.Split(line, "\n")...)
+		if len(out) > maxBodyLines {
+			return append(out[:maxBodyLines], m.th.muted.Render("  … press o to read the rest on GitHub"))
+		}
+	}
+	for len(out) > 0 && out[len(out)-1] == "" {
+		out = out[:len(out)-1]
+	}
+	if len(out) == 0 {
+		return []string{m.th.muted.Render("  none")}
+	}
+	return out
+}
 
 // repoLines wraps a repo view's body with its breadcrumb, and shows the
 // loading or error message until the report is there.

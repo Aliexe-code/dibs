@@ -3,6 +3,8 @@
 package check
 
 import (
+	"encoding/json"
+	"strings"
 	"testing"
 	"time"
 
@@ -238,5 +240,30 @@ func TestCommitHTMLURL(t *testing.T) {
 		if got := commitHTMLURL(in); got != want {
 			t.Errorf("commitHTMLURL(%q) = %q, want %q", in, got, want)
 		}
+	}
+}
+
+func TestRecentCommentsLeaveOutBots(t *testing.T) {
+	at := time.Date(2026, 12, 1, 0, 0, 0, 0, time.UTC)
+	var cs []github.Comment
+	for i, u := range []string{"ann", "ben", "cat", "dan", "k8s-triage[bot]", "k8s-triage[bot]", "k8s-triage[bot]"} {
+		cs = append(cs, github.Comment{User: github.User{Login: u, Type: "User"}, CreatedAt: at.Add(time.Duration(i) * time.Hour)})
+	}
+	r := Evaluate("o/r", github.Issue{State: "open", Body: "It broke."}, nil, cs, at.Add(24*time.Hour), time.Hour)
+	var got []string
+	for _, c := range r.RecentComments {
+		got = append(got, c.User.Login)
+	}
+	if strings.Join(got, " ") != "ben cat dan" {
+		t.Errorf("recent comments by %v, want the last 3 people", got)
+	}
+	if !r.LastActivity.Equal(cs[6].CreatedAt) {
+		t.Errorf("LastActivity = %v, want the bot's comment to count", r.LastActivity)
+	}
+	if r.Body != "It broke." {
+		t.Errorf("Body = %q", r.Body)
+	}
+	if b, _ := json.Marshal(r); strings.Contains(string(b), "It broke") {
+		t.Error("the description leaked into the JSON output")
 	}
 }

@@ -88,7 +88,8 @@ type Report struct {
 	SidebarPR      bool             `json:"sidebar_pr,omitempty"` // a PR is linked in the Development sidebar
 	Commits        []LinkedCommit   `json:"commits"`
 	Claims         []Claim          `json:"claims"`
-	RecentComments []github.Comment `json:"recent_comments"`
+	RecentComments []github.Comment `json:"recent_comments"` // the last 3 by people, bots left out
+	Body           string           `json:"-"`               // the description, as Markdown; left out to keep JSON lists small
 }
 
 // claimPattern matches comments where someone claims an issue.
@@ -140,6 +141,7 @@ func Evaluate(repo string, issue github.Issue, timeline []github.TimelineEvent, 
 	r := Report{
 		Repo: repo, Number: issue.Number, Title: issue.Title, URL: issue.HTMLURL, State: issue.State,
 		Author: issue.User.Login, Created: issue.CreatedAt, LastActivity: issue.CreatedAt, Comments: issue.Comments,
+		Body:      issue.Body,
 		LinkedPRs: linkedPRs(timeline),
 	}
 	for _, l := range issue.Labels {
@@ -151,10 +153,14 @@ func Evaluate(repo string, issue github.Issue, timeline []github.TimelineEvent, 
 		}
 	}
 	r.Claims = claims(issue, timeline, comments, r.LinkedPRs, now, staleAfter)
-	if n := len(comments); n > 3 {
-		r.RecentComments = comments[n-3:]
-	} else {
-		r.RecentComments = comments
+	r.RecentComments = []github.Comment{} // [] rather than null in JSON
+	for _, c := range comments {
+		if !c.User.IsBot() {
+			r.RecentComments = append(r.RecentComments, c)
+		}
+	}
+	if n := len(r.RecentComments); n > 3 {
+		r.RecentComments = r.RecentComments[n-3:]
 	}
 
 	r.Commits = linkedCommits(timeline)

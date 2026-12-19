@@ -14,7 +14,7 @@
 
 
 
+  etcd-io/bbolt#1366  db: reject a file truncated below the meta high-
+  water mark
 
-
-
-enter details • o open • y copy • g go to • r rules • h health …
+enter details • o open • y copy • g go to • r rules • h health • ? help

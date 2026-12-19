@@ -334,7 +334,9 @@ at most 100), `--json`.
 
 An interactive terminal UI built on [Bubble Tea](https://github.com/charmbracelet/bubbletea) v2.
 It needs a real terminal (stdin and stdout); otherwise it prints
-`dibs tui needs an interactive terminal` and exits 1. Four tabs:
+`dibs tui needs an interactive terminal` and exits 1. With a search on the command line
+(`dibs tui etcd-io/bbolt`, or `--search NAME`) it opens on Find and searches at once; otherwise it
+opens on My PRs, or on Find when there is no search yet. Four tabs:
 
 1. **My PRs**: your open PRs, grouped like `dibs mine` (on you, then waiting on others, then
    could not inspect), with the reason first and the title last. `enter` opens the details.
@@ -349,9 +351,10 @@ It needs a real terminal (stdin and stdout); otherwise it prints
    the same flags: `dibs tui org:etcd-io --label "good first issue"`, or press `s` inside and
    type or paste a search, such as `etcd-io/bbolt` or `https://github.com/etcd-io/bbolt` (see
    [Searching from the TUI](#searching-from-the-tui)). It loads the first time you open it, and
-   `R` searches again. `enter` shows
-   the full `dibs check` report of an issue (verdict and advice, labels, claims, linked PRs,
-   the last comments); `c` re-checks it. While it loads, the tab shows "Checking 37/120…". If
+   `R` searches again. When every issue is in one repo, the rows show `#1402` and leave the space
+   to the title. `enter` shows the issue's `dibs check` report (verdict and advice, labels,
+   claims, linked PRs), its description (the first 40 lines) and the last 3 comments by people;
+   bot comments are left out. `c` re-checks it. While it loads, the tab shows "Checking 37/120…". If
    some issues could not be fetched, the footer says "N failed, press F to retry them"; `F`
    re-fetches only those issues and merges them into the list, showing its own progress count
    while it runs.
@@ -371,25 +374,28 @@ health (`dibs health`). Both scroll, are cached for the session, and `R` fetches
  dibs · alice · org:etcd-io --label "good first issue"
   1 My PRs · 2 Find · 3 Review requests · 4 Watch
 
-  ISSUE                          OPENED  ACTIVE  LABELS                TITLE
-▸ etcd-io/bbolt#1402           new   5h      5h  good first issue +1   db: document the freelist sy…
-  etcd-io/etcd#19001           new   3d      1d  bug                   server: lease renewal can ra…
-  etcd-io/raft#88              new   6d      3d  help wanted           tracker: add a progress test
-  etcd-io/bbolt#1300                20d      9d  help wanted           cmd: print page stats as JSON
-  kubernetes/kubernetes#99999      146d      2d  good first issue +1   kubelet: stop leaking a goro…
+  ISSUE                        TITLE                          LABELS                  OPENED  ACTIVE
+▸ etcd-io/bbolt#1402           db: document the freelist sy…  good first issue +1   new   5h      5h
+  etcd-io/etcd#19001           server: lease renewal can ra…  bug                   new   3d      1d
+  etcd-io/raft#88              tracker: add a progress test   help wanted           new   6d      3d
+  etcd-io/bbolt#1300           cmd: print page stats as JSON  help wanted                20d      9d
+  kubernetes/kubernetes#99999  kubelet: stop leaking a goro…  good first issue +1       146d      2d
+
+  etcd-io/bbolt#1402  db: document the freelist sync option
 
  scanned 30 issues · kept 5 · dropped: CLAIMED 25 · errors 0
 s search • enter details • o open • g go to • r rules • / filter • R refresh • ? help • q quit …
 ```
 
 Every list has a header row naming its columns; it stays in place while the list scrolls and
-lines up with the rows at any width. On a narrow terminal, columns give way to the title in a
+lines up with the rows at any width. Rows cut long titles, so the selected row's reference and
+full title (up to two lines) are shown under the list. On a narrow terminal, columns give way to the title in a
 fixed order, and the header follows:
 
 | Tab | Columns | Dropped first when narrow |
 |---|---|---|
 | My PRs | `STATUS` (on you, waiting, unknown), `PR`, `REASON`, `SINCE`, `PING` (a nudge is due), `TITLE` | `TITLE`, then `REASON` and `PR` are cut |
-| Find | `ISSUE`, `OPENED` (with `new` under 7 days), `ACTIVE`, `COMMENTS`, `LABELS` (most useful first, `+2` for the rest), `TITLE` | `COMMENTS`, `ACTIVE`, then `LABELS` |
+| Find | `ISSUE`, `TITLE`, `LABELS` (most useful first, `+2` for the rest), `OPENED` (with `new` under 7 days), `ACTIVE`, `COMMENTS` | `COMMENTS`, `ACTIVE`, then `LABELS` |
 | Review requests | `PR`, `TITLE`, `AUTHOR`, `UPDATED` | `AUTHOR` |
 | Watch | `NEW` (not opened yet), `VERDICT`, `ISSUE`, `FOUND`, `TITLE` | `TITLE` |
 
@@ -407,7 +413,7 @@ issue, help wanted), red (bug, regression), blue (feature, enhancement), purple
 | `1` `2` `3` `4`, `tab`, `shift+tab` | switch tabs |
 | `↑` `↓` `j` `k` | move, or scroll a detail, rules or health view |
 | `enter` | details (My PRs, Find, Watch) or open the link (Review requests) |
-| `/` | filter the list; `esc` clears it |
+| `/` | filter the list; `enter` keeps the filter and shows how many rows match, `esc` clears it |
 | `c` | re-check the issue on screen (issue details) |
 | `r` / `h` | the repo's rules / health |
 | `o` | open the selected link in the browser |
@@ -673,6 +679,7 @@ Use `--json` for scripts and CI.
 - **v0.8**: Find puts free, fresh issues first (done — column headers on every TUI list, `FREE` then newest opened in both `dibs find` and the TUI, an `OPENED` column with a `new` marker under 7 days, a calm light and dark palette)
 - **v0.9**: `FREE` means nobody is doing the work (done — an assignee, an open or linked PR, a referencing commit or a merged fix hides an issue; a claim comment alone no longer does and shows as a note; `STALE-CLAIM` and the `f` toggle are gone, `--free-only` is a no-op; paste `owner/repo` or a github.com URL as a scope)
 - **v0.10**: labels you can read at a glance in Find (done — `LABELS` in `dibs find` and at 100 columns in the TUI, the most useful first, coloured by kind, `+2` for the rest; no `VERDICT` column in the Find tab)
+- **Next**: easier triage in the TUI (done — titles second in Find, short `#n` references in a one-repo list, the full title of the selected row under every list, the description in the issue view, no bot comments, a search on the command line opens Find)
 - **Later**: CV export, project recommendations
 
 ## Contributing

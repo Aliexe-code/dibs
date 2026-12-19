@@ -618,7 +618,7 @@ func TestRunSummarySkipsActivityHistory(t *testing.T) {
 	if got := rep.Mine[0].Status; got.On != "maintainers" {
 		t.Errorf("status = %+v, want an approved PR waiting on maintainers", got)
 	}
-	if !slices.Contains(rep.Notes, "fast summary: activity history is deferred") {
+	if !slices.Contains(rep.Notes, SummaryNote) {
 		t.Errorf("notes = %v, want the summary note", rep.Notes)
 	}
 	full := &fakeGitHub{}

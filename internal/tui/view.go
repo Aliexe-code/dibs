@@ -4,6 +4,7 @@ package tui
 
 import (
 	"fmt"
+	"slices"
 	"strings"
 	"time"
 
@@ -14,6 +15,7 @@ import (
 	"charm.land/lipgloss/v2"
 	"github.com/charmbracelet/x/ansi"
 
+	"github.com/Aliexe-code/dibs/internal/mine"
 	"github.com/Aliexe-code/dibs/internal/textfmt"
 )
 
@@ -89,8 +91,31 @@ func (m *model) tabBar() string {
 // footer is the status line followed by the help.
 func (m *model) footer() string {
 	h := m.helpSet()
-	return m.statusLine() + "\n" + m.help.View(h)
+	return m.statusLine() + "\n" + m.helpView(h)
 }
+
+// helpView is the key help. The short help drops keys from its end until the
+// rest fits, but never "? help": it is the way to the keys that were dropped.
+func (m *model) helpView(h helpSet) string {
+	if !m.help.ShowAll && slices.ContainsFunc(h.short, isHelpKey) {
+		full := m.help
+		full.SetWidth(0)
+		h.short = slices.Clone(h.short)
+		for lipgloss.Width(full.ShortHelpView(h.short)) > m.width {
+			i := len(h.short) - 1
+			if i > 0 && isHelpKey(h.short[i]) {
+				i--
+			}
+			if i <= 0 {
+				break
+			}
+			h.short = slices.Delete(h.short, i, i+1)
+		}
+	}
+	return m.help.View(h)
+}
+
+func isHelpKey(b key.Binding) bool { return b.Help().Key == "?" }
 
 func (m *model) helpSet() helpSet {
 	if m.prompt != nil {
@@ -108,6 +133,8 @@ func (m *model) helpSet() helpSet {
 		return m.keys.helpFor(helpHealth)
 	}
 	switch {
+	case m.showingList() && m.activeList().SettingFilter():
+		return m.keys.helpFor(helpFilter)
 	case m.stateOf(m.tab) == stateNoQuery:
 		h := m.keys.helpFor(helpFindIdle)
 		if m.tab != tabFind || !m.opts.NoToken || m.noTokenDismissed {
@@ -190,12 +217,20 @@ func (m *model) statusLine() string {
 		s = m.spin.View() + m.th.accent.Render(" Refreshing…") + m.th.muted.Render(m.progressSuffix())
 	case m.top() != nil:
 		s = m.scrollHint(m.top())
-	case m.tab == tabFind && m.findLoad.loaded:
-		s = m.findSummary()
+	case m.tab == tabFind:
+		if m.findLoad.loaded {
+			s = m.findSummary()
+		}
 	case m.tab == tabWatch:
 		s = m.watchSummary()
-	case m.tab != tabFind && m.load.loaded && len(m.rep.Notes) > 0:
-		s = m.th.muted.Render("note: " + strings.Join(m.rep.Notes, " · "))
+	case m.load.loaded:
+		notes := m.rep.Notes
+		if m.tab == tabReview { // it is about the statuses in My PRs
+			notes = slices.DeleteFunc(slices.Clone(notes), func(n string) bool { return n == mine.SummaryNote })
+		}
+		if len(notes) > 0 {
+			s = m.th.muted.Render("note: " + strings.Join(notes, " · "))
+		}
 	}
 	return " " + ansi.Truncate(s, max(m.width-2, 1), "…")
 }
@@ -361,7 +396,8 @@ func (m *model) body() string {
 
 // listView is a list with its column header: the list's own first line (blank,
 // or the filter box while filtering), then the header, then the rows. The list
-// is one line shorter than the body to make room, so the header never scrolls.
+// is shorter than the body to make room, so the header never scrolls. The
+// selected row's full title sits under the rows.
 func (m *model) listView(l *list.Model) string {
 	v := l.View()
 	items := l.Items()
@@ -370,7 +406,62 @@ func (m *model) listView(l *list.Model) string {
 	}
 	head := newRowDelegate(&m.th, m.src.Now, items).header(items[0], l.Width())
 	first, rest, _ := strings.Cut(v, "\n")
-	return first + "\n" + head + "\n" + rest
+	pattern := m.th.accent.Render(ansi.Truncate(textfmt.OneLine(l.FilterValue()), max(m.width/2, 10), "…"))
+	switch {
+	case len(l.VisibleItems()) == 0:
+		rest = clip("\n  Nothing matches "+pattern+". "+m.th.muted.Render("esc clears the filter."), strings.Count(rest, "\n")+1)
+	case l.FilterState() == list.FilterApplied:
+		first = "  " + m.th.muted.Render("filter: ") + pattern +
+			m.th.muted.Render(fmt.Sprintf(" · %d of %d · esc clears it", len(l.VisibleItems()), len(items)))
+	}
+	return strings.Join(append([]string{first, head, rest}, m.preview(l)...), "\n")
+}
+
+// previewHeight is how many lines preview takes: a blank one, then two for the
+// title, or one when the window is short.
+func (m *model) previewHeight() int {
+	switch {
+	case m.bodyH >= 14:
+		return 3
+	case m.bodyH >= 8:
+		return 2
+	}
+	return 0
+}
+
+// preview names the selected row in full, since rows cut long titles.
+func (m *model) preview(l *list.Model) []string {
+	h := m.previewHeight()
+	if h == 0 {
+		return nil
+	}
+	out := make([]string, h) // the first line stays blank
+	var name, title string
+	switch it := l.SelectedItem().(type) {
+	case prItem:
+		name, title = ref(it.pr.Repo, it.pr.Number), it.pr.Title
+	case reviewItem:
+		name, title = ref(it.r.Repo, it.r.Number), it.r.Title
+	case issueItem:
+		name, title = ref(it.c.Repo, it.c.Number), it.c.Title
+	case watchItem:
+		name, title = ref(it.e.c.Repo, it.e.c.Number), it.e.c.Title
+	default:
+		return out
+	}
+	w := max(m.width-2*markerWidth, 10)
+	lines := strings.Split(ansi.Wrap(name+"  "+textfmt.OneLine(title), w, ""), "\n")
+	if n := h - 1; len(lines) > n {
+		lines[n-1] = ansi.Truncate(strings.Join(lines[n-1:], " "), w, "…")
+		lines = lines[:n]
+	}
+	if rest, ok := strings.CutPrefix(lines[0], name); ok {
+		lines[0] = m.th.repo.Render(name) + rest
+	}
+	for i, line := range lines {
+		out[i+1] = strings.Repeat(" ", markerWidth) + line
+	}
+	return out
 }
 
 func (m *model) loadingView() string {
