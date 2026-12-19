@@ -679,7 +679,7 @@ Use `--json` for scripts and CI.
 - **v0.8**: Find puts free, fresh issues first (done — column headers on every TUI list, `FREE` then newest opened in both `dibs find` and the TUI, an `OPENED` column with a `new` marker under 7 days, a calm light and dark palette)
 - **v0.9**: `FREE` means nobody is doing the work (done — an assignee, an open or linked PR, a referencing commit or a merged fix hides an issue; a claim comment alone no longer does and shows as a note; `STALE-CLAIM` and the `f` toggle are gone, `--free-only` is a no-op; paste `owner/repo` or a github.com URL as a scope)
 - **v0.10**: labels you can read at a glance in Find (done — `LABELS` in `dibs find` and at 100 columns in the TUI, the most useful first, coloured by kind, `+2` for the rest; no `VERDICT` column in the Find tab)
-- **Next**: easier triage in the TUI (done — titles second in Find, short `#n` references in a one-repo list, the full title of the selected row under every list, the description in the issue view, no bot comments, a search on the command line opens Find)
+- **v0.11**: easier triage in the TUI (done — titles second in Find, short `#n` references in a one-repo list, the full title of the selected row under every list, the description in the issue view, no bot comments, a search on the command line opens Find)
 - **Later**: CV export, project recommendations
 
 ## Contributing
