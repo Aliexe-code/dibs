@@ -672,7 +672,7 @@ Use `--json` for scripts and CI.
 - **v0.7.1, v0.7.2**: nothing waits forever (done — stale watch locks are taken over, a clear `dibs upgrade` message while release binaries upload, CI time limits), full PR history when you open a My PRs row (done), progress during an `F` retry (done)
 - **v0.8**: Find puts free, fresh issues first (done — column headers on every TUI list, `FREE` then newest opened in both `dibs find` and the TUI, an `OPENED` column with a `new` marker under 7 days, a calm light and dark palette)
 - **v0.9**: `FREE` means nobody is doing the work (done — an assignee, an open or linked PR, a referencing commit or a merged fix hides an issue; a claim comment alone no longer does and shows as a note; `STALE-CLAIM` and the `f` toggle are gone, `--free-only` is a no-op; paste `owner/repo` or a github.com URL as a scope)
-- **Next**: labels you can read at a glance in Find (done — `LABELS` in `dibs find` and at 100 columns in the TUI, the most useful first, coloured by kind, `+2` for the rest; no `VERDICT` column in the Find tab)
+- **v0.10**: labels you can read at a glance in Find (done — `LABELS` in `dibs find` and at 100 columns in the TUI, the most useful first, coloured by kind, `+2` for the rest; no `VERDICT` column in the Find tab)
 - **Later**: CV export, project recommendations
 
 ## Contributing
