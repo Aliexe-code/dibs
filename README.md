@@ -174,10 +174,10 @@ comment alone does not hide an issue; it shows as a note after the URL, for exam
 
 ```console
 $ dibs find etcd-io/bbolt etcd-io --label "help wanted" --label "good first issue" --days 60 --limit 15
-VERDICT  ISSUE               OPENED      ACTIVE   COMMENTS  TITLE
-FREE     etcd-io/bbolt#42    2d ago new  2d ago   0         db: Open accepts a file truncated below meta.Pgid
+VERDICT  ISSUE               OPENED      ACTIVE   COMMENTS  LABELS                    TITLE
+FREE     etcd-io/bbolt#42    2d ago new  2d ago   0         good first issue, bug +2  db: Open accepts a file truncated below meta.Pgid
   https://github.com/etcd-io/bbolt/issues/42
-FREE     etcd-io/etcd#19310  40d ago     3d ago   4         clientv3: document the retry interceptor
+FREE     etcd-io/etcd#19310  40d ago     3d ago   4         help wanted, docs         clientv3: document the retry interceptor
   https://github.com/etcd-io/etcd/issues/19310  (claim comment 3d ago)
 scanned 23 issues · kept 5 · dropped: HAS-OPEN-PR 9, CLAIMED 6, TRACKING 3 · errors 0
 ```
@@ -186,7 +186,11 @@ The list puts the issues you are most likely to get first: the most recently **o
 first (ties go to the most recent activity, then repo and number). `OPENED` is how long ago
 the issue was opened, and issues opened less than 7 days ago are marked `new`: a fresh issue is
 the one nobody has had time to claim. `ACTIVE` is the last comment or event, and `COMMENTS` the
-total comment count. The TUI's Find tab uses the same order and the same 7-day rule.
+total comment count. `LABELS` puts the most useful labels first: good first issue, help wanted,
+bug, feature, documentation, then the rest, whatever the spelling (`good-first-issue`,
+`kind/bug`, `type: bug`). Labels are shown whole, `+2` counts the ones that did not fit, and
+`-` means the issue has none. `--json` has them all, in GitHub's order. The TUI's Find tab uses
+the same orders and the same 7-day rule.
 
 Flags: `--label` (repeatable, OR-ed), `--text` (extra search terms), `--days N` (only issues
 updated in the last N days), `--limit N` (default 20), `--stale-days N` (default 21; when an
@@ -367,12 +371,12 @@ health (`dibs health`). Both scroll, are cached for the session, and `R` fetches
  dibs · alice · org:etcd-io --label "good first issue"
   1 My PRs · 2 Find · 3 Review requests · 4 Watch
 
-  VERDICT  ISSUE                          OPENED  ACTIVE  COMMENTS  TITLE
-▸ FREE     etcd-io/bbolt#1402           new   5h      5h         0  db: document the freelist sync …
-  FREE     etcd-io/etcd#19001           new   3d      1d         4  server: lease renewal can race …
-  FREE     etcd-io/raft#88              new   6d      3d         2  tracker: add a progress test
-  FREE     etcd-io/bbolt#1300                20d      9d         1  cmd: print page stats as JSON
-  FREE     kubernetes/kubernetes#99999      146d      2d        12  kubelet: stop leaking a gorouti…
+  ISSUE                          OPENED  ACTIVE  LABELS                TITLE
+▸ etcd-io/bbolt#1402           new   5h      5h  good first issue +1   db: document the freelist sy…
+  etcd-io/etcd#19001           new   3d      1d  bug                   server: lease renewal can ra…
+  etcd-io/raft#88              new   6d      3d  help wanted           tracker: add a progress test
+  etcd-io/bbolt#1300                20d      9d  help wanted           cmd: print page stats as JSON
+  kubernetes/kubernetes#99999      146d      2d  good first issue +1   kubelet: stop leaking a goro…
 
  scanned 30 issues · kept 5 · dropped: CLAIMED 25 · errors 0
 s search • enter details • o open • g go to • r rules • / filter • R refresh • ? help • q quit …
@@ -385,15 +389,18 @@ fixed order, and the header follows:
 | Tab | Columns | Dropped first when narrow |
 |---|---|---|
 | My PRs | `STATUS` (on you, waiting, unknown), `PR`, `REASON`, `SINCE`, `PING` (a nudge is due), `TITLE` | `TITLE`, then `REASON` and `PR` are cut |
-| Find | `VERDICT`, `ISSUE`, `OPENED` (with `new` under 7 days), `ACTIVE`, `COMMENTS`, `LABELS` (wide terminals), `TITLE` | `LABELS`, `COMMENTS`, `ACTIVE`, then `TITLE` |
+| Find | `ISSUE`, `OPENED` (with `new` under 7 days), `ACTIVE`, `COMMENTS`, `LABELS` (most useful first, `+2` for the rest), `TITLE` | `COMMENTS`, `ACTIVE`, then `LABELS` |
 | Review requests | `PR`, `TITLE`, `AUTHOR`, `UPDATED` | `AUTHOR` |
 | Watch | `NEW` (not opened yet), `VERDICT`, `ISSUE`, `FOUND`, `TITLE` | `TITLE` |
 
-Find is ranked like `dibs find`: the newest opened issue first. Colour adds to the text and
+Find is ranked like `dibs find`: the newest opened issue first. It has no `VERDICT` column,
+because every issue in it is `FREE`. Colour adds to the text and
 never replaces it, and the palette has a light and a dark variant: verdicts are green (`FREE`),
 amber (`MAYBE-FIXED`, `TRACKING`) or red, `new` and recent ages are teal while ages over 30 days are dimmed,
-repositories are blue, labels purple, and a comment count is dimmed at zero and amber from 10
-up (a long thread is worth reading before you claim the issue).
+repositories are blue, and a comment count is dimmed at zero and amber from 10
+up (a long thread is worth reading before you claim the issue). Labels are green (good first
+issue, help wanted), red (bug, regression), blue (feature, enhancement), purple
+(documentation) or dimmed (everything else).
 
 | Key | Action |
 |---|---|
@@ -665,6 +672,7 @@ Use `--json` for scripts and CI.
 - **v0.7.1, v0.7.2**: nothing waits forever (done — stale watch locks are taken over, a clear `dibs upgrade` message while release binaries upload, CI time limits), full PR history when you open a My PRs row (done), progress during an `F` retry (done)
 - **v0.8**: Find puts free, fresh issues first (done — column headers on every TUI list, `FREE` then newest opened in both `dibs find` and the TUI, an `OPENED` column with a `new` marker under 7 days, a calm light and dark palette)
 - **v0.9**: `FREE` means nobody is doing the work (done — an assignee, an open or linked PR, a referencing commit or a merged fix hides an issue; a claim comment alone no longer does and shows as a note; `STALE-CLAIM` and the `f` toggle are gone, `--free-only` is a no-op; paste `owner/repo` or a github.com URL as a scope)
+- **Next**: labels you can read at a glance in Find (done — `LABELS` in `dibs find` and at 100 columns in the TUI, the most useful first, coloured by kind, `+2` for the rest; no `VERDICT` column in the Find tab)
 - **Later**: CV export, project recommendations
 
 ## Contributing

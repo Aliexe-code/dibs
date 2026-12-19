@@ -8,6 +8,8 @@ import (
 	"charm.land/bubbles/v2/help"
 	"charm.land/bubbles/v2/list"
 	"charm.land/lipgloss/v2"
+
+	"github.com/Aliexe-code/dibs/internal/labels"
 )
 
 // theme is every style the UI uses, so the look lives in one place.
@@ -36,10 +38,16 @@ type theme struct {
 	tag      lipgloss.Style // issue labels and query tags
 	head     lipgloss.Style // column header row of a list
 	fresh    lipgloss.Style // a recently opened issue: the "new" marker and its age
-	labels   lipgloss.Style // issue labels in a list row
-	pill     lipgloss.Style // prompt mode badge ("SEARCH", "GO TO", "SAVE AS")
-	box      lipgloss.Style // rounded-border card for prompts and loading
-	warnBox  lipgloss.Style // rounded-border card for notices
+
+	// Issue labels in a list row, by what they say; the rest are muted.
+	labelOpen lipgloss.Style // good first issue, help wanted
+	labelBug  lipgloss.Style // bug, regression
+	labelFeat lipgloss.Style // feature, enhancement
+	labelDocs lipgloss.Style // documentation
+
+	pill    lipgloss.Style // prompt mode badge ("SEARCH", "GO TO", "SAVE AS")
+	box     lipgloss.Style // rounded-border card for prompts and loading
+	warnBox lipgloss.Style // rounded-border card for notices
 
 	progFrom color.Color // progress bar gradient start
 	progTo   color.Color // progress bar gradient end
@@ -79,7 +87,12 @@ func newTheme(dark bool) theme {
 		tag:      lipgloss.NewStyle().Foreground(pick("#0969DA", "#79C0FF")).Background(pick("#DDF4FF", "#1C2D42")).Padding(0, 1),
 		head:     fg("#57606A", "#8B949E").Bold(true),
 		fresh:    fg("#0E7C86", "#56D4DD"),
-		labels:   fg("#8250DF", "#D2A8FF"),
+
+		labelOpen: fg("#1A7F37", "#6FD08C"),
+		labelBug:  fg("#CF222E", "#FF6B81"),
+		labelFeat: fg("#0969DA", "#79C0FF"),
+		labelDocs: fg("#8250DF", "#D2A8FF"),
+
 		pill:     lipgloss.NewStyle().Foreground(pillFg).Background(accentCol).Bold(true).Padding(0, 1),
 		box:      lipgloss.NewStyle().Border(lipgloss.RoundedBorder()).BorderForeground(accentCol).Padding(0, 1),
 		warnBox:  lipgloss.NewStyle().Border(lipgloss.RoundedBorder()).BorderForeground(warnCol).Padding(0, 1),
@@ -87,6 +100,22 @@ func newTheme(dark bool) theme {
 		progTo:   pick("#1A7F37", "#6FD08C"),
 		caret:    accentCol,
 	}
+}
+
+// labelStyle is the colour of an issue label of kind k in a list row. The
+// label is always spelled out, so the colour only helps the eye.
+func (t theme) labelStyle(k labels.Kind) lipgloss.Style {
+	switch k {
+	case labels.GoodFirst, labels.HelpWanted:
+		return t.labelOpen
+	case labels.Bug:
+		return t.labelBug
+	case labels.Feature:
+		return t.labelFeat
+	case labels.Docs:
+		return t.labelDocs
+	}
+	return t.muted
 }
 
 // helpStyles colours the bubbles/help widget to match the theme.

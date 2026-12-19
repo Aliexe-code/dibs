@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"charm.land/lipgloss/v2"
+	"github.com/charmbracelet/x/ansi"
 
 	"github.com/Aliexe-code/dibs/internal/check"
 	"github.com/Aliexe-code/dibs/internal/find"
@@ -96,8 +97,8 @@ func TestFindShowsClaimCommentHint(t *testing.T) {
 	h.resize(140, 20)
 	h.press("2")
 	row := lineWith(h.view(), "etcd-io/etcd#19001")
-	if !strings.Contains(row, "FREE") || !strings.Contains(row, "server: lease renewal") || !strings.HasSuffix(row, "  claim comment 2d") {
-		t.Errorf("row = %q, want FREE with the claim comment note after the title", row)
+	if !strings.Contains(row, "server: lease renewal") || !strings.HasSuffix(row, "  claim comment 2d") {
+		t.Errorf("row = %q, want the title, then the claim comment note after the title", row)
 	}
 	if strings.Contains(lineWith(h.view(), "etcd-io/raft#88"), "claim comment") {
 		t.Error("an issue without a claim comment shows a note")
@@ -148,7 +149,7 @@ func TestHeaderStaysPutWhileScrolling(t *testing.T) {
 	h := newTestModel(t, f.all(), findOpts)
 	h.resize(100, 15)
 	h.press("2")
-	at := headerRow(h.view(), "VERDICT")
+	at := headerRow(h.view(), "ISSUE")
 	if at < 0 {
 		t.Fatalf("no header:\n%s", h.view())
 	}
@@ -156,7 +157,7 @@ func TestHeaderStaysPutWhileScrolling(t *testing.T) {
 	for range 19 {
 		h.press("down")
 	}
-	if got := headerRow(h.view(), "VERDICT"); got != at {
+	if got := headerRow(h.view(), "ISSUE"); got != at {
 		t.Fatalf("header moved from line %d to %d while scrolling:\n%s", at, got, h.view())
 	}
 	h.contains("o/r#20")
@@ -170,11 +171,11 @@ func TestHeaderStaysUnderTheFilterBox(t *testing.T) {
 	h := freshHarness(t)
 	h.resize(100, 20)
 	h.press("2")
-	at := headerRow(h.view(), "VERDICT")
+	at := headerRow(h.view(), "ISSUE")
 	h.press("/")
 	h.typeText("raft")
 	view := h.view()
-	if got := headerRow(view, "VERDICT"); got != at {
+	if got := headerRow(view, "ISSUE"); got != at {
 		t.Fatalf("header at line %d while filtering, want %d:\n%s", got, at, view)
 	}
 	lines := strings.Split(view, "\n")
@@ -189,7 +190,7 @@ func TestEveryListHasAHeader(t *testing.T) {
 		h.resize(w, 30)
 		for tab, heads := range map[string][]string{
 			"1": {"STATUS", "PR", "REASON", "SINCE"},
-			"2": {"VERDICT", "ISSUE", "OPENED", "ACTIVE", "TITLE"},
+			"2": {"ISSUE", "OPENED", "TITLE"},
 			"3": {"PR", "TITLE", "UPDATED"},
 		} {
 			h.press(tab)
@@ -199,6 +200,97 @@ func TestEveryListHasAHeader(t *testing.T) {
 					t.Errorf("%d wide, tab %s: header %q lacks %s", w, tab, head, want)
 				}
 			}
+		}
+	}
+}
+
+// The Find header: what shows at each width, in order, and lined up with the
+// rows. COMMENTS goes first, then ACTIVE, then LABELS; the title stays readable.
+func TestFindColumnsByWidth(t *testing.T) {
+	h := freshHarness(t)
+	for _, tc := range []struct {
+		w      int
+		header string
+		labels string // of etcd-io/bbolt#1402
+	}{
+		{60, "ISSUE OPENED TITLE", ""},
+		{72, "ISSUE OPENED TITLE", ""},
+		{90, "ISSUE OPENED LABELS TITLE", "good first issue +1"},
+		{100, "ISSUE OPENED ACTIVE LABELS TITLE", "good first issue +1"},
+		{140, "ISSUE OPENED ACTIVE COMMENTS LABELS TITLE", "good first issue, docs"},
+	} {
+		h.resize(tc.w, 20)
+		h.press("2")
+		view := h.view()
+		head, row := lineWith(view, "ISSUE"), lineWith(view, "etcd-io/bbolt#1402")
+		if got := strings.Join(strings.Fields(head), " "); got != tc.header {
+			t.Errorf("%d wide: header %q, want %q", tc.w, got, tc.header)
+			continue
+		}
+		if strings.Contains(view, "FREE") {
+			t.Errorf("%d wide: Find still shows the verdict:\n%s", tc.w, view)
+		}
+		titleAt := col(head, strings.Index(head, "TITLE"))
+		if at := col(row, strings.Index(row, "db: doc")); at != titleAt || (tc.w >= 72 && tc.w-titleAt < minFindTitle) {
+			t.Errorf("%d wide: title at %d, header at %d:\n%s\n%s", tc.w, at, titleAt, head, row)
+		}
+		if tc.labels != "" && col(row, strings.Index(row, tc.labels+"  ")) != col(head, strings.Index(head, "LABELS")) {
+			t.Errorf("%d wide: want %q under LABELS:\n%s\n%s", tc.w, tc.labels, head, row)
+		}
+	}
+}
+
+// A long name for a useful label widens the column rather than hiding behind "+1".
+func TestFindKeepsALongUsefulLabel(t *testing.T) {
+	rep := check.Report{Repo: "kubernetes/kubernetes", Number: 99999, Title: "kubelet: stop leaking", Verdict: check.Free,
+		Labels: []string{"sig/node", "triage: good first issue"}, Created: fixedNow, LastActivity: fixedNow}
+	h := newTestModel(t, (&fakes{findFn: func(int) (find.Result, error) {
+		return find.Result{Candidates: []check.Report{rep}}, nil
+	}}).all(), findOpts)
+	h.resize(100, 20)
+	h.press("2")
+	h.contains("triage: good first issue +1  kubelet: stop leaking")
+}
+
+func TestLabelsCell(t *testing.T) {
+	th := newTheme(true)
+	for _, tc := range []struct {
+		labels []string
+		w      int
+		want   string
+	}{
+		{nil, 6, "-     "},
+		{[]string{"sig/node", "kind/bug"}, 18, "kind/bug, sig/node"},
+		{[]string{"sig/node", "kind/bug"}, 17, "kind/bug +1      "},
+		{[]string{"sig/node", "kind/bug"}, 6, "+2    "},
+		{[]string{"🐛 bug", "x"}, 9, "🐛 bug, x"}, // the emoji is two cells
+		{[]string{"🐛 bug", "x"}, 8, "+2      "},
+	} {
+		if got := ansi.Strip(labelsCell(tc.labels, &th)(tc.w, false)); got != tc.want {
+			t.Errorf("labelsCell(%q)(%d) = %q, want %q", tc.labels, tc.w, got, tc.want)
+		}
+	}
+}
+
+// Each kind of label has its own colour, on dark and light terminals.
+func TestLabelColours(t *testing.T) {
+	for _, dark := range []bool{true, false} {
+		th := newTheme(dark)
+		got := labelsCell([]string{"kind/bug", "docs", "enhancement", "help wanted", "good first issue", "sig/node"}, &th)(100, false)
+		for _, want := range []string{
+			th.labelOpen.Render("good first issue"), th.labelOpen.Render("help wanted"), th.labelBug.Render("kind/bug"),
+			th.labelFeat.Render("enhancement"), th.labelDocs.Render("docs"), th.muted.Render("sig/node"),
+		} {
+			if !strings.Contains(got, want) {
+				t.Errorf("dark=%v: %q lacks %q", dark, got, want)
+			}
+		}
+		seen := map[string]bool{}
+		for _, st := range []lipgloss.Style{th.labelOpen, th.labelBug, th.labelFeat, th.labelDocs, th.muted} {
+			seen[st.Render("x")] = true
+		}
+		if len(seen) != 5 {
+			t.Errorf("dark=%v: %d label colours, want 5", dark, len(seen))
 		}
 	}
 }

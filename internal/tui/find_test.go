@@ -30,8 +30,8 @@ func TestFindLoadsLazilyOnFirstShow(t *testing.T) {
 	if f.numFind() != 1 {
 		t.Fatalf("Find called %d times, want 1", f.numFind())
 	}
-	h.contains("VERDICT", "ISSUE", "OPENED", "ACTIVE", "COMMENTS", "TITLE",
-		"FREE", "FREE", "etcd-io/bbolt#1400", "etcd-io/etcd#19001", "   120  ", "146d")
+	h.contains("ISSUE", "OPENED", "ACTIVE", "LABELS", "TITLE",
+		"etcd-io/bbolt#1400", "etcd-io/etcd#19001", "  good first issue +1  ", "146d")
 	h.contains("scanned 42 issues · kept 3 · dropped: HAS-OPEN-PR 20, CLAIMED 15, TRACKING 3 · errors 1")
 	h.press("1", "2", "tab", "tab", "tab") // shown again and again: no new load
 	if f.numFind() != 1 {
@@ -123,7 +123,7 @@ func TestIssueDetailShowsTheCheckReport(t *testing.T) {
 	)
 	h.contains("c recheck", "esc back")
 	h.press("esc")
-	h.contains("etcd-io/bbolt#1400", "FREE")
+	h.contains("etcd-io/bbolt#1400", "OPENED")
 }
 
 func TestIssueDetailListsCommits(t *testing.T) {
@@ -451,7 +451,7 @@ func TestEscWalksBackThroughTheStack(t *testing.T) {
 	h.press("esc")
 	h.contains("Find › etcd-io/bbolt#1400")
 	h.press("q") // q also goes back
-	h.contains("etcd-io/bbolt#1400", "FREE")
+	h.contains("etcd-io/bbolt#1400", "OPENED")
 	if h.quit {
 		t.Fatal("q quit instead of going back")
 	}

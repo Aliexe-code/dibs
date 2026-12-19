@@ -228,7 +228,7 @@ func TestGotoEscFromOpenedViewReturnsToPreviousContext(t *testing.T) {
 		t.Errorf("esc did not return to the issue detail:\n%s\nwant:\n%s", got, detail)
 	}
 	h.press("esc") // and then to the Find list
-	h.contains("etcd-io/bbolt#1400", "FREE")
+	h.contains("etcd-io/bbolt#1400", "OPENED")
 	if h.quit {
 		t.Fatal("esc quit")
 	}

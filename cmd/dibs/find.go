@@ -11,10 +11,12 @@ import (
 	"strings"
 	"text/tabwriter"
 	"time"
+	"unicode/utf8"
 
 	"github.com/Aliexe-code/dibs/internal/check"
 	"github.com/Aliexe-code/dibs/internal/find"
 	"github.com/Aliexe-code/dibs/internal/github"
+	"github.com/Aliexe-code/dibs/internal/labels"
 	"github.com/Aliexe-code/dibs/internal/textfmt"
 )
 
@@ -36,6 +38,9 @@ Columns:
   OPENED    when the issue was opened, with "new" for the last 7 days
   ACTIVE    when the issue was last active (e.g. 3d ago)
   COMMENTS  total comments on the issue
+  LABELS    the labels, most useful first: good first issue, help wanted, bug,
+            feature, documentation, then the rest; "+2" counts the labels that
+            did not fit, "-" means none
   TITLE     issue title
 
 Issues whose details could not be fetched are listed after the summary
@@ -164,11 +169,13 @@ func runFind(ctx context.Context, args []string, stdout, stderr io.Writer) error
 func printFind(w io.Writer, res find.Result, now time.Time) {
 	var buf bytes.Buffer
 	tw := tabwriter.NewWriter(&buf, 0, 0, 2, ' ', 0)
-	fmt.Fprintln(tw, "VERDICT\tISSUE\tOPENED\tACTIVE\tCOMMENTS\tTITLE")
+	fmt.Fprintln(tw, "VERDICT\tISSUE\tOPENED\tACTIVE\tCOMMENTS\tLABELS\tTITLE")
 	for _, cand := range res.Candidates {
-		fmt.Fprintf(tw, "%s\t%s#%d\t%s\t%s\t%d\t%s\n",
+		// tabwriter counts runes, so the labels are measured the same way.
+		shown, rest := labels.Fit(labels.Order(cand.Labels), labels.MaxWidth, utf8.RuneCountInString)
+		fmt.Fprintf(tw, "%s\t%s#%d\t%s\t%s\t%d\t%s\t%s\n",
 			cand.Verdict, cand.Repo, cand.Number, openedText(now, cand),
-			textfmt.Ago(now, cand.LastActivity), cand.Comments, flatTitle(cand.Title, 70))
+			textfmt.Ago(now, cand.LastActivity), cand.Comments, labels.Text(shown, rest), flatTitle(cand.Title, 70))
 	}
 	tw.Flush()
 	lines := strings.Split(strings.TrimRight(buf.String(), "\n"), "\n")

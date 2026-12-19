@@ -15,6 +15,7 @@ import (
 
 	"github.com/Aliexe-code/dibs/internal/check"
 	"github.com/Aliexe-code/dibs/internal/find"
+	"github.com/Aliexe-code/dibs/internal/labels"
 	"github.com/Aliexe-code/dibs/internal/mine"
 	"github.com/Aliexe-code/dibs/internal/textfmt"
 )
@@ -54,7 +55,7 @@ func groupPRs(prs []mine.PR) []mine.PR {
 type issueItem struct{ c check.Report }
 
 func (i issueItem) FilterValue() string {
-	return fmt.Sprintf("%s#%d %s %s %s", i.c.Repo, i.c.Number, i.c.Title, i.c.Verdict, strings.Join(i.c.Labels, " "))
+	return fmt.Sprintf("%s#%d %s %s", i.c.Repo, i.c.Number, i.c.Title, strings.Join(i.c.Labels, " "))
 }
 
 // watchItem is one row of Watch.
@@ -97,13 +98,23 @@ const (
 	pingWidth    = 5 // "ping?"
 	maxRepoCol   = 32
 	maxByCol     = 20
-	maxLabelsCol = 28
 	minTitleCol  = 12
-	wideTitleCol = 40 // the LABELS column only shows when the title keeps this much
 	colGap       = 2
 	markerWidth  = 2
 	newMark      = "new"
 	busyComments = 10 // a thread this long is worth a second look
+)
+
+// Widths of the Find tab. LABELS gets labelsCol ("good first issue +12"), more
+// if the first useful label of a row needs it, and spreads out to labels.MaxWidth
+// while the title keeps wideTitleCol. COMMENTS and ACTIVE are hidden when the
+// title has less than findTitleCol, LABELS only below minFindTitle.
+const (
+	labelsCol    = 20
+	longLabelCol = 28
+	wideTitleCol = 40
+	findTitleCol = 28
+	minFindTitle = 24
 )
 
 // rowDelegate draws one-line rows laid out to the width of the list, and the
@@ -119,9 +130,10 @@ type rowDelegate struct {
 	issAgeW int  // widest last-activity age of a Find row
 	openW   int  // widest opened age of a Find row
 	anyNew  bool // some Find row was opened less than find.NewFor ago
-	verdW   int  // widest verdict of a Find or Watch row
+	verdW   int  // widest verdict of a Watch row
 	cmtW    int  // widest comment count of a Find row
-	labelsW int  // widest label list of a Find row, capped at maxLabelsCol
+	labelsW int  // widest label list of a Find row, capped at labels.MaxWidth; 0 when no row has labels
+	labelW  int  // width that shows the first useful label of every Find row, capped at longLabelCol
 	foundW  int  // widest "found" time of a Watch row
 	hasNew  bool // some Watch row is new, so the "new" column is worth its space
 	updW    int  // widest age of a review request
@@ -142,12 +154,16 @@ func newRowDelegate(th *theme, now func() time.Time, items []list.Item) *rowDele
 			}
 		case issueItem:
 			d.repoW = max(d.repoW, ansi.StringWidth(ref(v.c.Repo, v.c.Number)))
-			d.verdW = max(d.verdW, len(v.c.Verdict))
 			d.issAgeW = max(d.issAgeW, len(textfmt.Age(now(), v.c.LastActivity)))
 			d.openW = max(d.openW, len(openedAge(now(), v.c)))
 			d.anyNew = d.anyNew || find.IsNew(v.c, now())
 			d.cmtW = max(d.cmtW, len(fmt.Sprint(v.c.Comments)))
-			d.labelsW = max(d.labelsW, ansi.StringWidth(labelsText(v.c.Labels)))
+			if ls := labels.Order(v.c.Labels); len(ls) > 0 {
+				d.labelsW = max(d.labelsW, ansi.StringWidth(labels.Text(ls, 0)))
+				if labels.KindOf(ls[0]) != labels.Other {
+					d.labelW = max(d.labelW, ansi.StringWidth(labels.Text(ls[:1], len(ls)-1)))
+				}
+			}
 		case watchItem:
 			d.repoW = max(d.repoW, ansi.StringWidth(ref(v.e.c.Repo, v.e.c.Number)))
 			d.verdW = max(d.verdW, len(v.e.c.Verdict))
@@ -161,7 +177,8 @@ func newRowDelegate(th *theme, now func() time.Time, items []list.Item) *rowDele
 	}
 	d.repoW = min(d.repoW, maxRepoCol)
 	d.byW = min(d.byW, maxByCol)
-	d.labelsW = min(d.labelsW, maxLabelsCol)
+	d.labelsW = min(d.labelsW, labels.MaxWidth)
+	d.labelW = min(d.labelW, longLabelCol)
 	return d
 }
 
@@ -178,7 +195,8 @@ type column struct {
 	right bool // right-aligned
 	drop  int  // >0: hidden to make room for the title, highest first
 	title bool // takes the width that is left over
-	keep  int  // a title wider than this lets the column stay (0: minTitleCol)
+	keep  int  // the title width below which the column is hidden (0: minTitleCol)
+	grow  int  // widens up to this while the title keeps wideTitleCol
 }
 
 // newColumn sizes a column to fit both its widest cell and its header.
@@ -188,7 +206,8 @@ func newColumn(head string, w int) column {
 
 // layout fits cols into width. The title gets what is left; below minTitleCol
 // the droppable columns go first (highest drop first), then the title itself,
-// and only then do shrinkable columns shrink, the rightmost first.
+// and only then do shrinkable columns shrink, the rightmost first. Room the
+// title can spare goes to the columns that grow.
 func layout(cols []column, width int) []column {
 	cols = append([]column(nil), cols...)
 	ti := -1
@@ -222,6 +241,11 @@ func layout(cols []column, width int) []column {
 			break
 		}
 		cols[best].w = 0
+	}
+	for i, c := range cols {
+		if c.w > 0 && c.grow > c.w {
+			cols[i].w += min(c.grow-c.w, max(titleRoom()-wideTitleCol, 0))
+		}
 	}
 	if ti >= 0 {
 		cols[ti].w = 0
@@ -317,14 +341,14 @@ func (d *rowDelegate) columns(item list.Item, width int) []column {
 		opened := newColumn("OPENED", openW)
 		opened.right = true
 		active := newColumn("ACTIVE", d.issAgeW)
-		active.right, active.drop = true, 1
+		active.right, active.drop, active.keep = true, 2, findTitleCol
 		cmts := newColumn("COMMENTS", d.cmtW)
-		cmts.right, cmts.drop = true, 2
-		cols = []column{newColumn("VERDICT", d.verdW), repo, opened, active, cmts}
+		cmts.right, cmts.drop, cmts.keep = true, 3, findTitleCol
+		cols = []column{repo, opened, active, cmts}
 		if d.labelsW > 0 {
-			labels := newColumn("LABELS", d.labelsW)
-			labels.drop, labels.keep = 3, wideTitleCol
-			cols = append(cols, labels)
+			lab := newColumn("LABELS", min(d.labelsW, max(d.labelW, labelsCol)))
+			lab.drop, lab.keep, lab.grow = 1, minFindTitle, d.labelsW
+			cols = append(cols, lab)
 		}
 		cols = append(cols, column{head: "TITLE", title: true})
 	case watchItem:
@@ -397,14 +421,13 @@ func (d *rowDelegate) Render(w io.Writer, m list.Model, index int, item list.Ite
 	case issueItem:
 		c := v.c
 		cells = []cell{
-			text(string(c.Verdict), verdictStyle(c.Verdict, th)),
 			text(ref(c.Repo, c.Number), th.repo),
 			d.openedCell(c, now),
 			text(textfmt.Age(now, c.LastActivity), th.muted),
 			text(fmt.Sprint(c.Comments), commentStyle(c.Comments, th)),
 		}
 		if d.labelsW > 0 {
-			cells = append(cells, text(labelsText(c.Labels), th.labels))
+			cells = append(cells, labelsCell(c.Labels, th))
 		}
 		cells = append(cells, hinted(textfmt.OneLine(c.Title), claimNote(c, now), titleStyle, th.muted))
 
@@ -462,8 +485,27 @@ func openedAge(now time.Time, c check.Report) string {
 	return textfmt.Age(now, c.Created)
 }
 
-// labelsText is an issue's labels, comma-separated.
-func labelsText(labels []string) string { return strings.Join(labels, ", ") }
+// labelsCell is the LABELS column of a Find row: the whole labels that fit,
+// the most useful first and each coloured by its kind, then "+2" for the rest.
+func labelsCell(names []string, th *theme) cell {
+	return func(w int, _ bool) string {
+		shown, rest := labels.Fit(labels.Order(names), w, ansi.StringWidth)
+		parts := make([]string, len(shown))
+		for i, l := range shown {
+			parts[i] = th.labelStyle(labels.KindOf(l)).Render(l)
+		}
+		s := strings.Join(parts, th.muted.Render(labels.Sep))
+		switch {
+		case len(names) == 0:
+			s = th.muted.Render(labels.None)
+		case len(shown) == 0:
+			s = th.muted.Render(labels.More(rest))
+		case rest > 0:
+			s += th.muted.Render(" " + labels.More(rest))
+		}
+		return s + strings.Repeat(" ", max(w-ansi.StringWidth(s), 0))
+	}
+}
 
 // commentStyle colours a comment count: an untouched issue is quiet, a long
 // thread stands out because it is worth reading before you claim the issue.
