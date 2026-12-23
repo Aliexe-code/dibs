@@ -238,7 +238,7 @@ func TestRunFindJSONOutput(t *testing.T) {
 	if res.Scanned != 1 || res.Errors != 0 {
 		t.Errorf("Scanned/Errors = %d/%d, want 1/0", res.Scanned, res.Errors)
 	}
-	wantQ := `repo:o/r is:issue is:open no:assignee -linked:pr label:"help wanted","good first issue"`
+	wantQ := `repo:o/r is:issue is:open no:assignee -linked:pr label:"help wanted","good first issue" sort:created-desc`
 	fake.mu.Lock()
 	got := append([]string(nil), fake.queries...)
 	fake.mu.Unlock()

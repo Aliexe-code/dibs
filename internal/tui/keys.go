@@ -17,6 +17,7 @@ type keyMap struct {
 	open, copy             key.Binding
 	refresh                key.Binding
 	retryFailed            key.Binding // F: re-check the Find issues that failed
+	more                   key.Binding // n: check the next issues of the Find search
 	recheck                key.Binding // c: re-run check on an issue
 	rules, health          key.Binding // r, h: repo drill-down
 	watchAll               key.Binding // a: show all current issues on the Watch tab
@@ -52,6 +53,7 @@ func newKeyMap() keyMap {
 		open:        key.NewBinding(key.WithKeys("o"), key.WithHelp("o", "open")),
 		copy:        key.NewBinding(key.WithKeys("y"), key.WithHelp("y", "copy")),
 		refresh:     key.NewBinding(key.WithKeys("R"), key.WithHelp("R", "refresh")),
+		more:        key.NewBinding(key.WithKeys("n"), key.WithHelp("n", "load more")),
 		retryFailed: key.NewBinding(key.WithKeys("F"), key.WithHelp("F", "retry failed")),
 		enter:       key.NewBinding(key.WithKeys("enter"), key.WithHelp("enter", "details")),
 		back:        key.NewBinding(key.WithKeys("esc", "q"), key.WithHelp("esc", "back")),

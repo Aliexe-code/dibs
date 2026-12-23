@@ -239,6 +239,9 @@ type CheckState struct {
 	State string
 }
 
+// MaxSearchResults is how many results of one search GitHub serves, over all pages.
+const MaxSearchResults = 1000
+
 // SearchResult is a page of issue search results.
 type SearchResult struct {
 	TotalCount int     `json:"total_count"`
@@ -261,8 +264,17 @@ func (c *Client) LatestRelease(ctx context.Context, fullName string) (Release, e
 
 // SearchIssues runs an issue/PR search and returns one page (up to perPage items, max 100).
 func (c *Client) SearchIssues(ctx context.Context, q string, perPage int) (SearchResult, error) {
+	return c.SearchIssuesPage(ctx, q, perPage, 1)
+}
+
+// SearchIssuesPage is SearchIssues for a later page; the first page is 1.
+// GitHub serves only the first MaxSearchResults results of a search.
+func (c *Client) SearchIssuesPage(ctx context.Context, q string, perPage, page int) (SearchResult, error) {
 	var r SearchResult
 	v := url.Values{"q": {q}, "per_page": {strconv.Itoa(perPage)}}
+	if page > 1 {
+		v.Set("page", strconv.Itoa(page))
+	}
 	err := c.Get(ctx, "search/issues", v, &r)
 	return r, err
 }

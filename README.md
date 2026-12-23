@@ -358,6 +358,10 @@ opens on My PRs, or on Find when there is no search yet. Four tabs:
    some issues could not be fetched, the footer says "N failed, press F to retry them"; `F`
    re-fetches only those issues and merges them into the list, showing its own progress count
    while it runs.
+
+   A search checks 50 issues per scope at a time, because every issue costs two requests. The
+   footer says how far it got, as in `27 free · checked 50 of 312 · n loads more`: press `n` to
+   check the next 50 and add the free ones to the list. `R` starts again from the first 50.
 3. **Review requests**: PRs waiting for your review. `enter` opens the link.
 4. **Watch**: newly free issues for the current Find search. It polls every
    `--watch-interval` (minimum one minute); `R` polls immediately. The first poll
@@ -383,7 +387,7 @@ health (`dibs health`). Both scroll, are cached for the session, and `R` fetches
 
   etcd-io/bbolt#1402  db: document the freelist sync option
 
- scanned 30 issues · kept 5 · dropped: CLAIMED 25 · errors 0
+ 5 free · checked 30 · hidden: 25 assigned
 s search • enter details • o open • g go to • r rules • / filter • R refresh • ? help • q quit …
 ```
 
@@ -424,12 +428,13 @@ issue, help wanted), red (bug, regression), blue (feature, enhancement), purple
 | `g` | jump to an issue by URL or `owner/repo#123`, or a repo by URL or `owner/repo` |
 | `↑` `↓` in the search prompt | pick a saved or recent search; `ctrl+d` makes it the default, `ctrl+x` deletes it |
 | `R` | refresh what is on screen |
+| `n` | check the next 50 issues of the search and add the free ones (Find, when there are more) |
 | `F` | retry the Find issues that failed to load (Find, when some failed) |
 | `?` | toggle full help (it lists only the keys that work on the current screen) |
 | `esc`, `q` | go back one view (or close the filter); `q` on the top level and `ctrl+c` quit |
 
 Flags: `--user LOGIN` (default: the authenticated user), `--limit N` (issues listed in Find,
-default 20), `--search NAME` (run a saved search), `--watch-interval D` (Watch poll interval,
+default all of them; `n` stops once it is reached), `--search NAME` (run a saved search), `--watch-interval D` (Watch poll interval,
 default 10m, minimum 1m), `--max-requests N` (cap GitHub requests per Find or Watch poll),
 `--notify` (desktop notification for newly free Watch issues), and every `dibs find` flag:
 `--label`, `--text`, `--days`, `--stale-days` (`--free-only` is accepted and does nothing). The terminal must be at least 60x15. Colours follow your terminal's light or
@@ -680,6 +685,7 @@ Use `--json` for scripts and CI.
 - **v0.9**: `FREE` means nobody is doing the work (done — an assignee, an open or linked PR, a referencing commit or a merged fix hides an issue; a claim comment alone no longer does and shows as a note; `STALE-CLAIM` and the `f` toggle are gone, `--free-only` is a no-op; paste `owner/repo` or a github.com URL as a scope)
 - **v0.10**: labels you can read at a glance in Find (done — `LABELS` in `dibs find` and at 100 columns in the TUI, the most useful first, coloured by kind, `+2` for the rest; no `VERDICT` column in the Find tab)
 - **v0.11**: easier triage in the TUI (done — titles second in Find, short `#n` references in a one-repo list, the full title of the selected row under every list, the description in the issue view, no bot comments, a search on the command line opens Find)
+- **Next**: Find shows every free issue it checked and `n` loads more, a plain-language footer, the selected row highlighted (done)
 - **Later**: CV export, project recommendations
 
 ## Contributing

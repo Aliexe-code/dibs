@@ -3,7 +3,9 @@
 package tui
 
 import (
+	"cmp"
 	"fmt"
+	"maps"
 	"slices"
 	"strings"
 	"time"
@@ -15,6 +17,7 @@ import (
 	"charm.land/lipgloss/v2"
 	"github.com/charmbracelet/x/ansi"
 
+	"github.com/Aliexe-code/dibs/internal/check"
 	"github.com/Aliexe-code/dibs/internal/mine"
 	"github.com/Aliexe-code/dibs/internal/textfmt"
 )
@@ -159,14 +162,17 @@ func (m *model) helpSet() helpSet {
 }
 
 // searchKeys are the keys that search from the Find and Watch tabs: s when
-// searching is possible, and S (Find only) when there is a search to save and
-// somewhere to save it.
+// searching is possible, and (Find only) n when the search has more issues and
+// S when there is a search to save and somewhere to save it.
 func (m *model) searchKeys() []key.Binding {
 	switch {
 	case m.tab == tabFind && m.src.ParseQuery != nil && m.src.Find != nil:
 		keys := []key.Binding{m.keys.search}
 		if m.queryLine != "" && m.src.Searches != nil && m.cfgErr == nil {
 			keys = append(keys, m.keys.save)
+		}
+		if m.canLoadMore() {
+			keys = slices.Insert(keys, 1, m.keys.more)
 		}
 		return keys
 	case m.tab == tabWatch && m.src.ParseQuery != nil && m.src.Watch != nil:
@@ -275,11 +281,64 @@ func (m *model) canRetry() bool {
 	return m.src.RetryFind != nil && len(m.findRes.Failed) > 0
 }
 
-// findSummary is the scan summary, followed by the failure count and the key
+// findCounts says what the list holds and what it leaves out: "27 free ·
+// checked 50 of 312 · n loads more · hidden: 15 with a PR, 8 assigned". The
+// reasons come last, because a narrow window cuts the end.
+func (m *model) findCounts() string {
+	r := m.findRes
+	free := fmt.Sprintf("%d free", r.Kept)
+	if n := len(r.Candidates); n < r.Kept {
+		free += fmt.Sprintf(" (showing %d)", n)
+	}
+	checked := fmt.Sprintf("checked %d", r.Scanned)
+	if r.Found > r.Scanned {
+		checked += fmt.Sprintf(" of %d", r.Found)
+	}
+	parts := []string{free, checked}
+	if r.Partial {
+		parts = append(parts, "stopped at --max-requests")
+	}
+	if m.canLoadMore() {
+		parts = append(parts, "n loads more")
+	}
+	if hidden := hiddenText(r.Rejected); hidden != "" {
+		parts = append(parts, "hidden: "+hidden)
+	}
+	return strings.Join(parts, " · ")
+}
+
+// hiddenText says why issues were left out, the most common reason first.
+func hiddenText(rejected map[check.Verdict]int) string {
+	verdicts := slices.SortedFunc(maps.Keys(rejected), func(a, b check.Verdict) int {
+		return cmp.Or(cmp.Compare(rejected[b], rejected[a]), cmp.Compare(a, b))
+	})
+	parts := make([]string, len(verdicts))
+	for i, v := range verdicts {
+		why := string(v)
+		switch v {
+		case check.Claimed:
+			why = "assigned"
+		case check.HasOpenPR:
+			why = "with a PR"
+		case check.HasCommit:
+			why = "with a commit"
+		case check.MaybeFixed:
+			why = "maybe fixed"
+		case check.Tracking:
+			why = "tracking"
+		case check.Closed:
+			why = "closed"
+		}
+		parts[i] = fmt.Sprintf("%d %s", rejected[v], why)
+	}
+	return strings.Join(parts, ", ")
+}
+
+// findSummary is findCounts, followed by the failure count and the key
 // that retries them. The hint is kept whole when the line is too narrow: the
 // summary is what gets cut.
 func (m *model) findSummary() string {
-	summary := m.findRes.Summary()
+	summary := m.findCounts()
 	if n := len(m.findRes.Failed); n > 0 {
 		hint := fmt.Sprintf(" · %d failed", n)
 		if m.src.RetryFind != nil {
@@ -509,10 +568,14 @@ func (m *model) loadingText() string {
 func (m *model) emptyText() string {
 	switch m.tab {
 	case tabFind:
+		text := "No free issues found."
 		if m.queryLine != "" {
-			return "No free issues found for " + m.queryLine + "."
+			text = "No free issues found for " + m.queryLine + "."
 		}
-		return "No free issues found."
+		if m.canLoadMore() {
+			text += " Press n to check more."
+		}
+		return text
 	case tabWatch:
 		if m.watchAll {
 			if m.queryLine != "" {

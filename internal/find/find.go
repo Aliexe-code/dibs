@@ -8,7 +8,9 @@ package find
 import (
 	"context"
 	"fmt"
+	"maps"
 	"regexp"
+	"slices"
 	"sort"
 	"strings"
 	"time"
@@ -39,6 +41,21 @@ type Result struct {
 	Failed     []FailedIssue         `json:"failed"`              // those issues, sorted by repo then number; never nil
 	Partial    bool                  `json:"partial,omitempty"`   // the request budget stopped the scan
 	Unchecked  int                   `json:"unchecked,omitempty"` // issues found but not checked because of the budget
+	Found      int                   `json:"found"`               // issues GitHub says match the search, checked or not
+
+	// Where More continues.
+	next    []int           // per scope: the search page to read next; 0 means none is left
+	seen    map[string]bool // html_url of every issue already found
+	pending []github.Issue  // issues found but not checked because of the budget
+}
+
+// pageSize is how many issues per scope one Run or More reads. Each one costs
+// two more requests to check.
+const pageSize = 50
+
+// HasMore reports whether More would find or check further issues.
+func (r Result) HasMore() bool {
+	return len(r.pending) > 0 || slices.ContainsFunc(r.next, func(page int) bool { return page > 0 })
 }
 
 var ownerOrRepoName = regexp.MustCompile(`^[\w.-]+$`)
@@ -358,7 +375,9 @@ func sortCandidates(cands []check.Report, limit int) []check.Report {
 	return cands
 }
 
-// Run searches the given scopes for issues that are actually free.
+// Run searches the given scopes for issues that are actually free. It checks
+// the first pageSize issues of each scope, newest opened first unless
+// Query.Text is set; More continues from there.
 //
 // An exhausted request budget (Options.MaxRequests) is not an error: Run
 // returns what it has with Partial set. Detail-fetch failures are listed in
@@ -367,6 +386,27 @@ func Run(ctx context.Context, c *github.Client, q Query, now time.Time, opts Opt
 	if len(q.Scopes) == 0 {
 		return Result{}, fmt.Errorf("find: at least one scope is required")
 	}
+	first := Result{Candidates: []check.Report{}, Rejected: map[check.Verdict]int{}, Failed: []FailedIssue{}}
+	for range q.Scopes {
+		first.next = append(first.next, 1)
+	}
+	return step(ctx, c, first, q, now, opts)
+}
+
+// More checks the next page of prev's search, plus any issue the request
+// budget left unchecked, and returns prev with the outcome merged in. prev is
+// not changed, and must come from Run, More or Retry with the same query, not
+// from JSON. Partial and Unchecked describe this step only.
+func More(ctx context.Context, c *github.Client, prev Result, q Query, now time.Time, opts Options) (Result, error) {
+	if !prev.HasMore() {
+		return prev, nil
+	}
+	return step(ctx, c, prev, q, now, opts)
+}
+
+// step reads the next search page of every scope that has one, checks what it
+// found and merges it into a copy of prev.
+func step(ctx context.Context, c *github.Client, prev Result, q Query, now time.Time, opts Options) (Result, error) {
 	rendered := make([]string, len(q.Scopes))
 	for i, scope := range q.Scopes {
 		r, err := renderScope(scope)
@@ -376,13 +416,23 @@ func Run(ctx context.Context, c *github.Client, q Query, now time.Time, opts Opt
 		rendered[i] = r
 	}
 	s := newScan(c, q, now, opts)
-	result := Result{Candidates: []check.Report{}, Rejected: map[check.Verdict]int{}, Failed: []FailedIssue{}}
+	result := prev.clone()
+	result.Partial, result.Unchecked = false, 0
 
-	// Search each scope once, removing duplicates by html_url.
-	seen := map[string]bool{}
-	var issues []github.Issue
-	p := Progress{Scopes: len(q.Scopes)}
+	// Read one page of each scope, removing duplicates by html_url.
+	issues := result.pending
+	result.pending = nil
+	p := Progress{Total: len(issues)}
+	for _, page := range result.next {
+		if page > 0 {
+			p.Scopes++
+		}
+	}
 	for i, scope := range q.Scopes {
+		page := result.next[i]
+		if page == 0 {
+			continue
+		}
 		if s.exhausted() {
 			result.Partial = true
 			break
@@ -396,16 +446,27 @@ func Run(ctx context.Context, c *github.Client, q Query, now time.Time, opts Opt
 		}
 		if q.Text != "" {
 			searchQ += " " + q.Text
+		} else {
+			// The order of the list, so a later page only adds older issues.
+			// With search terms GitHub's best match decides what is read first.
+			searchQ += " sort:created-desc"
 		}
-		res, err := c.SearchIssues(ctx, searchQ, 50)
+		res, err := c.SearchIssuesPage(ctx, searchQ, pageSize, page)
 		if err != nil {
 			return Result{}, fmt.Errorf("find %s: %w", scope, err)
 		}
+		if page == 1 {
+			result.Found += res.TotalCount
+		}
+		result.next[i] = 0
+		if len(res.Items) > 0 && page*pageSize < min(res.TotalCount, github.MaxSearchResults) {
+			result.next[i] = page + 1
+		}
 		for _, iss := range res.Items {
-			if seen[iss.HTMLURL] {
+			if result.seen[iss.HTMLURL] {
 				continue
 			}
-			seen[iss.HTMLURL] = true
+			result.seen[iss.HTMLURL] = true
 			issues = append(issues, iss)
 		}
 		p.ScopesDone++
@@ -413,16 +474,36 @@ func Run(ctx context.Context, c *github.Client, q Query, now time.Time, opts Opt
 		s.report(p)
 	}
 
+	before := len(result.Candidates)
 	skipped := fold(&result, wantedVerdicts(q), issues, s.checkAll(ctx, issues, p))
 	if len(skipped) > 0 {
 		result.Partial = true
 		result.Unchecked = len(skipped)
+		for _, i := range skipped {
+			result.pending = append(result.pending, issues[i])
+		}
 	}
 	sortFailed(result.Failed)
 	result.Errors = len(result.Failed)
-	result.Kept = len(result.Candidates)
+	result.Kept += len(result.Candidates) - before
 	result.Candidates = sortCandidates(result.Candidates, q.Limit)
 	return result, nil
+}
+
+// clone copies everything a step or a retry changes, so the caller's Result
+// stays valid when it fails.
+func (r Result) clone() Result {
+	r.Candidates = append([]check.Report{}, r.Candidates...)
+	r.Failed = append([]FailedIssue{}, r.Failed...)
+	r.next = slices.Clone(r.next)
+	r.pending = slices.Clone(r.pending)
+	rejected := make(map[check.Verdict]int, len(r.Rejected))
+	maps.Copy(rejected, r.Rejected)
+	r.Rejected = rejected
+	seen := make(map[string]bool, len(r.seen))
+	maps.Copy(seen, r.seen)
+	r.seen = seen
+	return r
 }
 
 // Retry re-checks the issues in prev.Failed with the same query rules and
@@ -440,12 +521,7 @@ func Retry(ctx context.Context, c *github.Client, prev Result, q Query, now time
 	for i, f := range prev.Failed {
 		issues[i] = f.issue
 	}
-	res := prev
-	res.Candidates = append([]check.Report{}, prev.Candidates...)
-	res.Rejected = make(map[check.Verdict]int, len(prev.Rejected))
-	for v, n := range prev.Rejected {
-		res.Rejected[v] = n
-	}
+	res := prev.clone()
 	res.Failed = []FailedIssue{}
 
 	keptBefore := len(res.Candidates)

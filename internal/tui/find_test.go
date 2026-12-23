@@ -32,7 +32,7 @@ func TestFindLoadsLazilyOnFirstShow(t *testing.T) {
 	}
 	h.contains("ISSUE", "OPENED", "ACTIVE", "LABELS", "TITLE",
 		"etcd-io/bbolt#1400", "etcd-io/etcd#19001", "  good first issue +1  ", "146d")
-	h.contains("scanned 42 issues · kept 3 · dropped: HAS-OPEN-PR 20, CLAIMED 15, TRACKING 3 · errors 1")
+	h.contains("3 free · checked 42 · hidden: 20 with a PR, 15 assigned, 3 tracking")
 	h.press("1", "2", "tab", "tab", "tab") // shown again and again: no new load
 	if f.numFind() != 1 {
 		t.Errorf("Find called %d times after showing the tab again, want 1", f.numFind())
@@ -79,7 +79,7 @@ func TestFindLoadingErrorRetryAndEmpty(t *testing.T) {
 		t.Errorf("Find retried without R: %d calls", f.numFind())
 	}
 	h.press("R")
-	h.contains(`No free issues found for org:etcd-io --label "good first issue".`, "scanned 7 issues")
+	h.contains(`No free issues found for org:etcd-io --label "good first issue".`, "checked 7")
 	h.press("R")
 	h.contains("etcd-io/bbolt#1400")
 }

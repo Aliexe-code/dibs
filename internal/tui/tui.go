@@ -13,6 +13,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"slices"
 	"sort"
 	"strings"
 	"time"
@@ -55,6 +56,9 @@ type Sources struct {
 	// them merged in, reporting progress like Find. Nil means the F key does
 	// nothing.
 	RetryFind func(ctx context.Context, q find.Query, prev find.Result, progress func(find.Progress)) (find.Result, error)
+	// MoreFind checks the next issues of a run of q and returns prev with them
+	// merged in, reporting progress like Find. Nil means the n key does nothing.
+	MoreFind func(ctx context.Context, q find.Query, prev find.Result, progress func(find.Progress)) (find.Result, error)
 	// Check checks one issue. staleAfter is the current search's --stale-days;
 	// 0 means the CLI default.
 	Check  func(ctx context.Context, ref github.IssueRef, staleAfter time.Duration) (check.Report, error)
@@ -145,13 +149,13 @@ type mineProgressMsg struct {
 	update mineProgressUpdate
 }
 
-// findLoaded is the result of one load of Sources.Find (or of a retry of its
-// failed issues), with the same seq rule.
+// findLoaded is the result of one load of Sources.Find (or of one that adds to
+// its list: a retry of the failed issues, or more issues), with the same seq rule.
 type findLoaded struct {
-	seq   int
-	res   find.Result
-	err   error
-	retry bool // the load was an F retry: an error keeps the list and goes to the footer
+	seq    int
+	res    find.Result
+	err    error
+	adding string // what an F or n load does ("retry"): an error keeps the list and goes to the footer
 }
 
 // findProgressMsg is the latest progress of the Find load with this seq.
@@ -512,7 +516,7 @@ func (m *model) loadFind() tea.Cmd {
 	fetch, q := m.src.Find, m.query
 	return m.startFind(func(ctx context.Context, progress func(find.Progress)) (find.Result, error) {
 		return fetch(ctx, q, progress)
-	}, false)
+	}, "")
 }
 
 // retryFailed re-checks the failed issues of the Find tab, if there are any.
@@ -523,13 +527,31 @@ func (m *model) retryFailed() tea.Cmd {
 	retry, q, prev := m.src.RetryFind, m.query, m.findRes
 	return m.startFind(func(ctx context.Context, progress func(find.Progress)) (find.Result, error) {
 		return retry(ctx, q, prev, progress)
-	}, true)
+	}, "retry")
+}
+
+// canLoadMore reports whether n would add issues to the Find list: the search
+// has unchecked issues, and an explicit --limit is not reached yet.
+func (m *model) canLoadMore() bool {
+	return m.src.MoreFind != nil && m.findLoad.loaded && m.findRes.HasMore() &&
+		(m.query.Limit <= 0 || len(m.findRes.Candidates) < m.query.Limit)
+}
+
+// loadMore checks the next issues of the current search and adds the free ones.
+func (m *model) loadMore() tea.Cmd {
+	if m.tab != tabFind || m.top() != nil || m.findLoad.loading || !m.canLoadMore() {
+		return nil
+	}
+	more, q, prev := m.src.MoreFind, m.query, m.findRes
+	return m.startFind(func(ctx context.Context, progress func(find.Progress)) (find.Result, error) {
+		return more(ctx, q, prev, progress)
+	}, "loading more")
 }
 
 // startFind runs fetch as the newest Find load. Progress goes through a
 // one-slot channel that always holds the latest value, so a slow UI can never
 // stall the scan: Update never blocks and neither does the progress callback.
-func (m *model) startFind(fetch func(context.Context, func(find.Progress)) (find.Result, error), retry bool) tea.Cmd {
+func (m *model) startFind(fetch func(context.Context, func(find.Progress)) (find.Result, error), adding string) tea.Cmd {
 	m.findSeq++
 	seq, ctx, wasBusy := m.findSeq, m.ctx, m.busy()
 	m.findLoad.loading, m.findLoad.err = true, nil
@@ -540,7 +562,7 @@ func (m *model) startFind(fetch func(context.Context, func(find.Progress)) (find
 	run := func() tea.Msg {
 		defer close(ch)
 		res, err := fetch(ctx, latestWins(ch))
-		return findLoaded{seq: seq, res: res, err: err, retry: retry}
+		return findLoaded{seq: seq, res: res, err: err, adding: adding}
 	}
 	return m.withSpinner(tea.Batch(run, waitProgress(seq, ch)), wasBusy)
 }
@@ -1064,8 +1086,8 @@ func (m *model) onFindLoaded(msg findLoaded) tea.Cmd {
 	}
 	m.findLoad.loading = false
 	if msg.err != nil {
-		if msg.retry {
-			m.setStatus("retry failed: "+msg.err.Error(), true)
+		if msg.adding != "" {
+			m.setStatus(msg.adding+" failed: "+msg.err.Error(), true)
 			return nil
 		}
 		m.findLoad.err = msg.err
@@ -1073,7 +1095,15 @@ func (m *model) onFindLoaded(msg findLoaded) tea.Cmd {
 	}
 	m.findLoad.loaded, m.findLoad.err = true, nil
 	m.findRes = msg.res
-	return route(tabFind, setItems(&m.findList, &m.th, m.src.Now, issueItems(m.findRes.Candidates)))
+	selected, _ := m.findList.SelectedItem().(issueItem)
+	cmd := route(tabFind, setItems(&m.findList, &m.th, m.src.Now, issueItems(m.findRes.Candidates)))
+	if msg.adding != "" && m.findList.FilterState() == list.Unfiltered {
+		// Added issues are ranked into the list; the cursor stays on its issue.
+		if i := slices.IndexFunc(m.findRes.Candidates, func(c check.Report) bool { return c.URL == selected.c.URL }); i >= 0 {
+			m.findList.Select(i)
+		}
+	}
+	return cmd
 }
 
 // route makes the result of cmd return to the list of tab t.
@@ -1142,6 +1172,8 @@ func (m *model) onKey(msg tea.KeyPressMsg) tea.Cmd {
 		return m.refresh()
 	case key.Matches(msg, k.retryFailed):
 		return m.retryFailed()
+	case key.Matches(msg, k.more) && top == nil && m.tab == tabFind:
+		return m.loadMore()
 	case key.Matches(msg, k.dismiss) && top == nil && m.tab == tabFind && m.stateOf(tabFind) == stateNoQuery && m.opts.NoToken && !m.noTokenDismissed:
 		m.noTokenDismissed = true
 		return nil
