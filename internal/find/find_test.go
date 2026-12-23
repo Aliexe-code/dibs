@@ -111,7 +111,7 @@ func (f *fakeGitHub) handle(w http.ResponseWriter, r *http.Request) {
 					http.Error(w, `{"message":"Validation Failed"}`, rule.status)
 					return
 				}
-				writeJSON(w, github.SearchResult{TotalCount: len(rule.items), Items: rule.items})
+				writeJSON(w, github.SearchResult{TotalCount: len(rule.items), Items: searchPage(r, rule.items)})
 				return
 			}
 		}
@@ -161,6 +161,14 @@ func (f *fakeGitHub) handle(w http.ResponseWriter, r *http.Request) {
 	default:
 		http.NotFound(w, r)
 	}
+}
+
+// searchPage is the page of items the request asks for.
+func searchPage(r *http.Request, items []github.Issue) []github.Issue {
+	per, _ := strconv.Atoi(r.URL.Query().Get("per_page"))
+	page, _ := strconv.Atoi(r.URL.Query().Get("page"))
+	from := min(max(page-1, 0)*per, len(items))
+	return items[from:min(from+per, len(items))]
 }
 
 func repoNumberKey(path, suffix string) string {
@@ -213,7 +221,7 @@ func TestRunFreeIssue(t *testing.T) {
 	if len(fake.searchQueries) != 1 {
 		t.Fatalf("searches = %v, want exactly 1", fake.searchQueries)
 	}
-	wantQ := "repo:o/r is:issue is:open no:assignee -linked:pr"
+	wantQ := "repo:o/r is:issue is:open no:assignee -linked:pr sort:created-desc"
 	if fake.searchQueries[0] != wantQ {
 		t.Errorf("q = %q, want %q", fake.searchQueries[0], wantQ)
 	}
@@ -258,7 +266,7 @@ func TestRunBareScopeIsOrg(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Run: %v", err)
 	}
-	wantQ := "org:etcd-io is:issue is:open no:assignee -linked:pr"
+	wantQ := "org:etcd-io is:issue is:open no:assignee -linked:pr sort:created-desc"
 	if len(fake.searchQueries) != 1 || fake.searchQueries[0] != wantQ {
 		t.Errorf("q = %v, want [%q]", fake.searchQueries, wantQ)
 	}
@@ -279,7 +287,7 @@ func TestRunOrgScopeKept(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Run: %v", err)
 	}
-	wantQ := "org:x is:issue is:open no:assignee -linked:pr"
+	wantQ := "org:x is:issue is:open no:assignee -linked:pr sort:created-desc"
 	if len(fake.searchQueries) != 1 || fake.searchQueries[0] != wantQ {
 		t.Errorf("q = %v, want [%q]", fake.searchQueries, wantQ)
 	}

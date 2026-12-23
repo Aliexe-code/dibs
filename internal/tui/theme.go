@@ -51,6 +51,7 @@ type theme struct {
 
 	progFrom color.Color // progress bar gradient start
 	progTo   color.Color // progress bar gradient end
+	rowOn    color.Color // background of the selected row
 	caret    color.Color // textinput cursor colour
 }
 
@@ -98,6 +99,7 @@ func newTheme(dark bool) theme {
 		warnBox:  lipgloss.NewStyle().Border(lipgloss.RoundedBorder()).BorderForeground(warnCol).Padding(0, 1),
 		progFrom: accentCol,
 		progTo:   pick("#1A7F37", "#6FD08C"),
+		rowOn:    pick("#E4E1FB", "#33365A"),
 		caret:    accentCol,
 	}
 }

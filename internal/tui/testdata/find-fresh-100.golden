@@ -16,5 +16,5 @@
 
   etcd-io/bbolt#1402  db: document the freelist sync option
 
- scanned 30 issues · kept 5 · dropped: CLAIMED 25 · errors 0
+ 5 free · checked 30 · hidden: 25 assigned
 s search • enter details • o open • g go to • r rules • / filter • R refresh • ? help • q quit

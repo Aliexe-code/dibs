@@ -4,6 +4,7 @@ package tui
 
 import (
 	"fmt"
+	"image/color"
 	"io"
 	"strings"
 	"time"
@@ -497,7 +498,20 @@ func (d *rowDelegate) Render(w io.Writer, m list.Model, index int, item list.Ite
 			text(textfmt.Age(now, r.Updated), th.muted),
 		}
 	}
-	fmt.Fprint(w, join(lead, d.columns(item, m.Width()), cells))
+	line := join(lead, d.columns(item, m.Width()), cells)
+	if selected {
+		line = highlight(line, m.Width(), th.rowOn)
+	}
+	fmt.Fprint(w, line)
+}
+
+// highlight puts bg behind a whole rendered line, padded to width. The cells
+// carry their own styles and each one ends with a reset, so the background is
+// set again after every reset.
+func highlight(line string, width int, bg color.Color) string {
+	on := ansi.NewStyle().BackgroundColor(bg).String()
+	line += strings.Repeat(" ", max(width-ansi.StringWidth(line), 0))
+	return on + strings.ReplaceAll(line, ansi.ResetStyle, ansi.ResetStyle+on) + ansi.ResetStyle
 }
 
 // openedCell is the OPENED column of a Find row: "new" and a teal age for an

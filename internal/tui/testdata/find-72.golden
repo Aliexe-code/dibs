@@ -16,5 +16,5 @@
 
   etcd-io/bbolt#1400  db: Open accepts a file truncated below
   meta.Pgid, then faults on the first page access
- scanned 42 issues · kept 3 · dropped: HAS-OPEN-PR 20, CLAIMED 15, TRA…
+ 3 free · checked 42 · hidden: 20 with a PR, 15 assigned, 3 tracking
 s search • enter details • o open • g go to • r rules • ? help

@@ -93,7 +93,7 @@ func runTUI(ctx context.Context, args []string, stdout, stderr io.Writer) error 
 	user := fs.String("user", "", "GitHub login (default: the authenticated user)")
 	search := fs.String("search", "", "run a saved search (see s and S inside)")
 	buildQuery := addQueryFlags(fs)
-	limit := fs.Int("limit", 20, "max issues listed in the Find tab")
+	limit := fs.Int("limit", github.MaxSearchResults, "max issues listed in the Find tab")
 	watchInterval := fs.Duration("watch-interval", 10*time.Minute, "time between Watch polls (minimum 1m)")
 	maxRequests := fs.Int64("max-requests", 0, "maximum GitHub requests per Find or Watch poll (0 = unlimited)")
 	notify := fs.Bool("notify", false, "desktop notification for each newly free issue")
@@ -174,6 +174,9 @@ func tuiSources(user string, limit int, staleAfter time.Duration, maxRequests in
 		},
 		RetryFind: func(ctx context.Context, q find.Query, prev find.Result, progress func(find.Progress)) (find.Result, error) {
 			return find.Retry(ctx, client, prev, q, time.Now(), find.Options{Progress: progress, Retries: 1, MaxRequests: maxRequests})
+		},
+		MoreFind: func(ctx context.Context, q find.Query, prev find.Result, progress func(find.Progress)) (find.Result, error) {
+			return find.More(ctx, client, prev, q, time.Now(), find.Options{Progress: progress, Retries: 1, MaxRequests: maxRequests})
 		},
 		Check: func(ctx context.Context, ref github.IssueRef, stale time.Duration) (check.Report, error) {
 			if stale == 0 {
